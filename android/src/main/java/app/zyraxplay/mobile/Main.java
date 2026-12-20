@@ -144,14 +144,14 @@ public class Main extends Activity {
   LinearLayout tools=box(true);pad(tools,8,4);
   control=action("Apps",PURPLE,this::catalog);tools.addView(control);gap(tools,4);
   play=action("▶ Ⅱ",CARD,this::toggle);tools.addView(play);gap(tools,4);
-  caption=action("En sala",CARD,this::publish);weight(tools,caption);gap(tools,4);
+  caption=action("En sala",CARD,this::publish);installDivider();weight(tools,caption);gap(tools,4);
   tools.addView(action("⛶",CARD,this::expand));gap(tools,4);tools.addView(action("•••",CARD,this::options));fill(room,tools,-2);
   LinearLayout tabs=box(true);pad(tabs,12,4);weight(tabs,text("Chat",18,WHITE,true));people=action("Gente",CARD,this::participants);tabs.addView(people);fill(room,tabs,-2);
   scroll=new ScrollView(this);feed=box(false);pad(feed,14,6);scroll.addView(feed);weight(room,scroll);
   LinearLayout input=box(true);pad(input,8,7);message=field("Escribe un mensaje","",400);message.setImeOptions(EditorInfo.IME_ACTION_SEND);
   message.setOnEditorActionListener((v,i,e)->{sendChat();return true;});
   weight(input,message);gap(input,6);input.addView(action("↑",PURPLE,this::sendChat));fill(room,input,-2);
-  room.addOnLayoutChangeListener((v,a,b,c,d,e,f,g,h)->{if(d-b!=h-f)resize();});
+  room.addOnLayoutChangeListener((v,a,b,c,d,e,f,g,h)->{if(v==room&&(d-b!=h-f||c-a!=g-e))resize();});
   wire=new RoomWire(RoomWire.HOST,key,nick,client,j->ui.post(()->{if(epoch==stamp)event(j);}));
   wire.connect();ui.postDelayed(ticker,900);ui.postDelayed(checkRoom,1000);
  }
@@ -283,7 +283,7 @@ public class Main extends Activity {
   }).setPositiveButton("Guardar",(d,i)->{if(web!=null){web.getSettings().setUserAgentString(prefs.getBoolean("tablet",true)?IPAD:WebSettings.getDefaultUserAgent(this));web.reload();}}).show();
  }
  void options(){
-  String[] items={"Volver al vídeo de la sala","Recargar plataforma","Ajustes","Abrir en la app oficial o navegador",host()?"Cerrar para todos":"Cerrar mi reproductor","Salir de la sala","Iniciar sesión en Netflix"};
+  String[] items={"Volver al vídeo de la sala","Recargar plataforma","Ajustes","Abrir en la app oficial o navegador",host()?"Cerrar para todos":"Cerrar mi reproductor","Salir de la sala","Iniciar sesión en Netflix","Tamaño del reproductor"};
   new AlertDialog.Builder(this).setTitle(web==null?"ZyraxPlay":label(app)+" · "+Uri.parse(target).getHost()).setItems(items,(d,i)->{
    if(i==0)follow();
    if(i==1&&web!=null)web.reload();
@@ -294,6 +294,7 @@ public class Main extends Activity {
     else{solo=true;destroyPlayer();emptyStage();caption.setText("Unirme");}
    }
    if(i==5)confirmExit();
+   if(i==7)sizePicker();
    if(i==6){
     if(!app.equals("netflix")){toast("Primero abre Netflix en la sala");return;}
     if(web!=null&&app.equals("netflix"))web.loadUrl("https://www.netflix.com/login");
@@ -301,12 +302,85 @@ public class Main extends Activity {
   }).show();
  }
  boolean expanded;
+ String splitKey(){
+  return getResources().getConfiguration().orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE?"split.land":"split.portrait";
+ }
+ PlayerSplit range(){
+  int usable=room.getHeight();
+  for(int i=0;i<room.getChildCount();i++){
+   View child=room.getChildAt(i);
+   if(child!=stage&&child!=scroll)usable-=child.getMeasuredHeight();
+  }
+  return new PlayerSplit(usable,dp(118),dp(58));
+ }
+ void height(int px){
+  if(stage.getParent()!=room||expanded)return;
+  if(stage.getLayoutParams().height!=px){
+   stage.getLayoutParams().height=px;
+   stage.requestLayout();
+  }
+ }
  void resize(){
-  if(room==null||room.getHeight()==0)return;
-  int w=room.getWidth(),h=room.getHeight();
-  int wanted=web==null?dp(215):Math.max((int)(w*.5625f),(int)(h*.46));
-  int size=Math.max(0,Math.min(wanted,h-dp(245)));
-  if(stage.getLayoutParams().height!=size){stage.getLayoutParams().height=size;stage.requestLayout();}
+  if(room==null||expanded||room.getHeight()==0||stage.getParent()!=room)return;
+  int preferred=web==null?dp(215):Math.max(Math.round(room.getWidth()*.5625f),Math.round(room.getHeight()*.46f));
+  PlayerSplit limits=range();
+  height(web==null?limits.clamp(preferred):limits.restore(prefs.getFloat(splitKey(),-1),preferred));
+ }
+ void sizePicker(){
+  new AlertDialog.Builder(this).setTitle("Tamaño del reproductor").setItems(
+   new String[]{"Más chat","Equilibrado","Más vídeo","Automático"},(dialog,index)->{
+    float ratio=new float[]{0f,.5f,1f,-1f}[index];
+    prefs.edit().putFloat(splitKey(),ratio).apply();resize();
+   }).show();
+ }
+ void installDivider(){
+  GradientDrawable grip=new GradientDrawable();
+  grip.setCornerRadius(dp(2));grip.setColor(0xffa79fbc);
+  grip.setBounds(0,0,dp(36),dp(3));
+  caption.setCompoundDrawables(null,grip,null,null);
+  caption.setCompoundDrawablePadding(dp(3));
+  caption.setPadding(dp(5),dp(5),dp(5),dp(6));
+  caption.setMinHeight(dp(46));
+  caption.setSingleLine(true);caption.setEllipsize(TextUtils.TruncateAt.END);
+  caption.setTooltipText("Arrastra para ajustar el vídeo y el chat");
+  caption.setOnTouchListener(new View.OnTouchListener(){
+   final int slop=ViewConfiguration.get(Main.this).getScaledTouchSlop();
+   PlayerSplit.Drag drag;
+   int startWidth,startHeight;
+   boolean cancel;
+   public boolean onTouch(View v,MotionEvent e){
+    if(e.getActionMasked()==MotionEvent.ACTION_DOWN){
+     if(web==null||expanded)return false;
+     drag=new PlayerSplit.Drag(e.getRawY(),stage.getHeight(),slop);
+     startWidth=room.getWidth();startHeight=room.getHeight();
+     cancel=false;v.setPressed(true);v.getParent().requestDisallowInterceptTouchEvent(true);
+     return true;
+    }
+    if(drag==null)return false;
+    int action=e.getActionMasked();
+    if(e.getPointerCount()!=1||action==MotionEvent.ACTION_CANCEL||startHeight!=room.getHeight()||startWidth!=room.getWidth()||web==null||expanded)cancel=true;
+    PlayerSplit limits=range();
+    int next=limits.clamp(drag.initial);
+    if(!cancel&&(action==MotionEvent.ACTION_MOVE||action==MotionEvent.ACTION_UP)){
+     boolean wasMoving=drag.moved;
+     next=drag.height(e.getRawY(),limits);
+     if(!wasMoving&&drag.moved){
+      grip.setColor(WHITE);surface(v,0xff493677,16);
+      v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+     }
+     if(drag.moved)height(next);
+    }
+    if(action==MotionEvent.ACTION_CANCEL||action==MotionEvent.ACTION_UP){
+     boolean moved=drag.moved;
+     drag=null;v.setPressed(false);v.getParent().requestDisallowInterceptTouchEvent(false);
+     grip.setColor(0xffa79fbc);surface(v,CARD,16);
+     if(cancel)resize();
+     else if(!moved)v.performClick();
+     else if(limits.high>limits.low)prefs.edit().putFloat(splitKey(),limits.ratio(next)).apply();
+    }
+    return true;
+   }
+  });
  }
  void expand(){
   if(full!=null){exitVideo();return;}
