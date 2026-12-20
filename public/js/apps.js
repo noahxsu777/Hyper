@@ -94,7 +94,7 @@ export function openAppsGallery() {
                       close()
                     },
                   },
-                  app.id === "netflix" ? h("img.app-tile__mark", { src: "/netflix.svg", alt: "" }) : h("span.app-tile__mark", { text: app.mark, style: { background: app.tone } }),
+                  app.section === "Medios" ? h("img.app-tile__mark", { src: "/" + app.id + ".svg", alt: "" }) : h("span.app-tile__mark", { text: app.mark, style: { background: app.tone } }),
                   h("span.app-tile__name", { text: app.name }),
                   h("span.app-tile__desc", { text: app.desc }),
                 ),
@@ -173,7 +173,7 @@ function appBar(appId, extra = null) {
   return h(
     "header.appview__bar",
     null,
-    h("span.app-tile__mark", { text: app.mark, style: { background: app.tone } }),
+    app.section === "Medios" ? h("img.app-tile__mark", { src: "/" + app.id + ".svg", alt: "" }) : h("span.app-tile__mark", { text: app.mark, style: { background: app.tone } }),
     h("span.appview__title", { text: app.name }),
     extra,
     h("span.appview__spacer"),
@@ -244,6 +244,7 @@ function youtubeView() {
   const foot = h("footer.appview__foot")
   const root = h("div.appview__frame", null, appBar("youtube"), body, foot)
 
+  const loader = mediaLoader("youtube", body)
   const say = (text) => {
     note.hidden = !text
     note.textContent = text ?? ""
@@ -252,6 +253,7 @@ function youtubeView() {
   async function ensurePlayer(videoId) {
     if (failed) return
     try {
+      if (!player) loader.start()
       const YT = await loadYouTubeApi()
       if (dead) return
       if (!player) {
@@ -264,11 +266,13 @@ function youtubeView() {
           playerVars: { controls: 0, disablekb: 1, rel: 0, playsinline: 1 },
           events: {
             onReady: () => {
+              loader.finish()
               playerId = videoId
               player.setVolume(appVolume)
               applySync(true)
             },
             onError: (event) => {
+              loader.finish()
               // 101/150: the uploader forbade playing outside youtube.com.
               // Common with music videos; the fix is picking another upload.
               const code = Number(event?.data)
@@ -285,6 +289,7 @@ function youtubeView() {
         player.loadVideoById(videoId, localPosition())
       }
     } catch {
+      loader.finish()
       failed = true
       say("No se pudo cargar el reproductor de YouTube. Comprueba la conexión y vuelve a abrir la app.")
     }
@@ -445,6 +450,7 @@ function youtubeView() {
       player?.setVolume?.(volume)
     },
     destroy() {
+      loader.finish()
       dead = true
       clearInterval(ticker)
       try { player?.destroy?.() } catch { /* already gone */ }
@@ -454,6 +460,18 @@ function youtubeView() {
 
 /* --------------------------------------------------------------- twitch */
 
+function mediaLoader(id, parent) {
+  const cover = h("div.brand-splash", { hidden:true }, h("img", {src:"/"+id+".svg", alt:id}), h("div.brand-progress"))
+  parent.append(cover)
+  let timer
+  function finish() { clearTimeout(timer); cover.hidden = true }
+  return { finish, start() {
+    finish()
+    cover.hidden = false
+    timer = setTimeout(finish, 10000)
+  } }
+}
+
 function twitchView() {
   let current = null
   const frameHost = h("div.appview__player")
@@ -462,6 +480,7 @@ function twitchView() {
   const foot = h("footer.appview__foot")
   const root = h("div.appview__frame", null, appBar("twitch"), body, foot)
 
+  const loader = mediaLoader("twitch", body)
   const channelField = h("input.field", {
     type: "text",
     placeholder: "Nombre del canal",
@@ -482,7 +501,8 @@ function twitchView() {
         current = activity.channel
         // Twitch's embed insists on knowing its host; live is its own sync.
         const src = `https://player.twitch.tv/?channel=${encodeURIComponent(current)}&parent=${location.hostname}&autoplay=true`
-        fill(frameHost, h("iframe", { src, allowfullscreen: "true", allow: "autoplay; fullscreen" }))
+        loader.start()
+        fill(frameHost, h("iframe", { src, onLoad: loader.finish, allowfullscreen: "true", allow: "autoplay; fullscreen" }))
       }
       note.hidden = Boolean(current)
       note.textContent = current ? "" : "Toca Elegir canal para empezar."
@@ -495,6 +515,7 @@ function twitchView() {
       )
     },
     destroy() {
+      loader.finish()
       fill(frameHost)
     },
   }

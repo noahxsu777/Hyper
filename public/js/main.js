@@ -21,14 +21,14 @@ import { initApps, openAppsGallery, renderActivity, setAppVolume, showCue } from
    -------------------------------------------------------------------------- */
 
 const SERVICES = [
-  { label: "YouTube", url: "https://www.youtube.com", mark: "▶", tone: "#ff0033" },
-  { label: "Twitch", url: "https://www.twitch.tv", mark: "T", tone: "#9146ff" },
-  { label: "Archive", url: "https://archive.org/details/feature_films", mark: "A", tone: "#3b7dd8" },
-  { label: "Vimeo", url: "https://vimeo.com", mark: "V", tone: "#17d5ff" },
-  { label: "Plex", url: "https://watch.plex.tv", mark: "P", tone: "#e5a00d" },
-  { label: "Netflix", url: "https://www.netflix.com", mark: "N", tone: "#e50914", drm: true },
-  { label: "Prime Video", url: "https://www.primevideo.com", mark: "P", tone: "#00a8e1", drm: true },
-  { label: "Disney+", url: "https://www.disneyplus.com", mark: "D", tone: "#113ccf", drm: true },
+  { label: "YouTube", url: "https://www.youtube.com", id: "youtube", tone: "#ff0033" },
+  { label: "Twitch", url: "https://www.twitch.tv", id: "twitch", tone: "#9146ff" },
+  { label: "Archive", url: "https://archive.org/details/feature_films", id: "archive", tone: "#3b7dd8" },
+  { label: "Vimeo", url: "https://vimeo.com", id: "vimeo", tone: "#17d5ff" },
+  { label: "Plex", url: "https://watch.plex.tv", id: "plex", tone: "#e5a00d" },
+  { label: "Netflix", url: "https://www.netflix.com", id: "netflix", tone: "#e50914", drm: true },
+  { label: "Prime Video", url: "https://www.primevideo.com", id: "prime", tone: "#00a8e1", drm: true },
+  { label: "Disney+", url: "https://www.disneyplus.com", id: "disney", tone: "#113ccf", drm: true },
 ]
 
 /* --------------------------------------------------------------------------
@@ -294,36 +294,93 @@ function showOverlay(nodes) {
   fill(els.overlay, h("div.overlay__inner", null, ...nodes.filter(Boolean)))
 }
 
-const netflixSplash = h("div.netflix-splash", { hidden: true, role: "status", "aria-label": "Abriendo Netflix en la sala" },
-  h("img", { src: "/netflix.svg", alt: "" }), h("div.netflix-progress"))
-els.screen.append(netflixSplash)
-let splashTimeout, frameTimer
-
-function isNetflix(url) {
+function serviceFor(url) {
   try {
     const { protocol, hostname } = new URL(url)
-    return protocol === "https:" && (hostname === "netflix.com" || hostname.endsWith(".netflix.com"))
-  } catch { return false }
+    if (protocol !== "https:") return
+    return SERVICES.find(service => {
+      const domain = new URL(service.url).hostname.replace(/^(www|watch)\./, "")
+      return hostname === domain || hostname.endsWith("." + domain)
+    })
+  } catch { return undefined }
 }
 
-function hideNetflix() {
-  clearTimeout(splashTimeout)
+const splashLogo = h("img", { alt: "" })
+const reveal = h("button.splash-reveal", { text: "Mostrar navegador", onClick: hideSplash })
+const splash = h("div.brand-splash", { hidden: true }, splashLogo, h("div.brand-progress"), reveal)
+const backToRoom = h("button.solo-back", {
+  "aria-label": "Volver a la sala", html: icon("collapse", {size:21}), onClick: leaveSolo,
+})
+els.screen.append(splash, backToRoom)
+let splashTimer, frameTimer, pendingService, streamPlaying = false, tabReady = false
+
+function enterSolo() {
+  els.app.dataset.solo = "true"
+  applyFullscreenState(true)
+  if (!document.fullscreenElement && navigator.userActivation?.isActive) {
+    document.documentElement.requestFullscreen?.().then(() => {
+      if (!els.app.dataset.solo && document.fullscreenElement) return document.exitFullscreen()
+    }).catch(() => {})
+  }
+}
+
+function leaveSolo() {
+  if (els.app.dataset.solo !== "true") return
+  applyFullscreenState(false)
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
+}
+
+function hideSplash() {
+  clearTimeout(splashTimer)
   clearTimeout(frameTimer)
-  netflixSplash.hidden = true
+  pendingService = null
+  splash.hidden = true
 }
 
-function showNetflix() {
-  hideNetflix()
-  netflixSplash.hidden = false
-  // Never trap the user behind the logo if the browser needs a tap to play.
-  splashTimeout = setTimeout(hideNetflix, 12000)
+function showSplash(service) {
+  hideSplash()
+  if (!service) return
+  pendingService = service
+  tabReady = false
+  splashLogo.src = service.id === "zyraxplay-192" ? "/zyraxplay-192.png" : "/" + service.id + ".svg"
+  splashLogo.alt = "Abriendo " + service.label
+  splash.style.setProperty("--accent-load", service.tone)
+  splash.hidden = false
+  reveal.hidden = true
+  // A slow connection must never automatically expose the provider's intro.
+  splashTimer = setTimeout(() => { reveal.hidden = false }, 15000)
 }
 
-function netflixTab(url, status) {
-  if (netflixSplash.hidden || !isNetflix(url)) return
+function checkStream() {
   clearTimeout(frameTimer)
-  // Allow the remote frame to arrive after the tab event.
-  if (status !== "loading") frameTimer = setTimeout(hideNetflix, status === "complete" ? 300 : 900)
+  if (!pendingService || !streamPlaying || !tabReady) return
+  const launch = pendingService
+  const video = els.mount.shadowRoot?.querySelector("video") || els.mount.querySelector("video")
+  const ready = () => {
+    if (launch !== pendingService || !streamPlaying || !tabReady) return
+    clearTimeout(frameTimer)
+    frameTimer = setTimeout(hideSplash, 450)
+  }
+  // Some SDK versions render on a canvas instead of a native video.
+  if (video?.requestVideoFrameCallback && !video.paused) video.requestVideoFrameCallback(ready)
+  else ready()
+}
+
+function showJoining(service) {
+  if (service?.id === "netflix") enterSolo()
+  showSplash(service || {id:"zyraxplay-192", label:"ZyraxPlay", tone:"#916aff"})
+  if (!service) tabReady = true
+}
+
+function observeTab(url, status) {
+  const actual = serviceFor(url)
+  if (actual && pendingService?.id === "zyraxplay-192") {
+    if (actual.id === "netflix") enterSolo()
+    showSplash(actual)
+  }
+  if (!pendingService || actual !== pendingService) return
+  tabReady = status !== "loading"
+  checkStream()
 }
 
 function openNetflix() {
@@ -331,7 +388,7 @@ function openNetflix() {
     h("h2.sheet__title", { text: "Netflix" }),
     h("p.overlay__note", { text: "Todos verán la pantalla compartida. No escribas contraseñas ni datos personales. Netflix puede bloquear la reproducción." }),
     h("button.btn", { text: "Abrir en la sala", disabled: !room.hb && !room.config?.configured,
-      onClick: () => { close(); start("https://www.netflix.com") } }),
+      onClick: () => { close(); enterSolo(); start("https://www.netflix.com") } }),
     !room.hb && h("button.btn", { text: "Sincronizar por separado", onClick: () => {
       close()
       room.socket.app({ action: "open", app: "netflix" })
@@ -350,9 +407,9 @@ function servicesGrid(close) {
         {
           type: "button",
           title: service.drm ? `${service.label} — usa DRM, puede no reproducir` : service.label,
-          onClick: () => { close(); isNetflix(service.url) ? openNetflix() : start(service.url) },
+          onClick: () => { close(); service.id === "netflix" ? openNetflix() : start(service.url) },
         },
-        isNetflix(service.url) ? h("img.service__dot", { src: "/netflix.svg", alt: "" }) : h("span.service__dot", { text: service.mark, style: { background: service.tone } }),
+        h("img.service__dot", { src: "/" + service.id + ".svg", alt: "" }),
         h("span", { text: service.label }),
       ),
     ),
@@ -376,7 +433,8 @@ function pickChannel() {
 }
 
 function showIdle(note) {
-  hideNetflix()
+  hideSplash()
+  leaveSolo()
   if (room.activity) {
     els.overlay.hidden = true
     return
@@ -395,8 +453,8 @@ function showIdle(note) {
         h("div.cinema__label", null, h("img", {src:"/zyraxplay-192.png",alt:"",width:24,height:24}), "ZYRAXPLAY"),
         h("h1", { text: !connected ? "Conectando…" : host ? "¿Qué vemos hoy?" : "Sala de espera" }),
         host ? h("div.cinema__actions", null,
-          h("button", { onClick: () => launch("youtube"), html: icon("play",{size:16}) + " YouTube" }),
-          h("button", { onClick: () => launch("twitch"), html: icon("cellular",{size:16}) + " Twitch" }),
+          h("button", { onClick: () => launch("youtube"), }, h("img",{src:"/youtube.svg",alt:"",width:20,height:18}), " YouTube"),
+          h("button", { onClick: () => launch("twitch"), }, h("img",{src:"/twitch.svg",alt:"",width:20,height:18}), " Twitch"),
           room.config?.configured && h("button", {
             "aria-label":"Abrir navegador", onClick: () => start(), html: icon("globe",{size:17}) + " Navegar",
           }))
@@ -412,7 +470,8 @@ function showLoading(text) {
 }
 
 function showError(error, startUrl) {
-  hideNetflix()
+  hideSplash()
+  leaveSolo()
   showOverlay([
     h("h1.overlay__title", { text: "No se pudo abrir" }),
     h("p.overlay__note", { text: error.message }),
@@ -624,7 +683,7 @@ function renderControls() {
     const mod = canModerate()
     fill(els.controls,
       h("button.now-playing", { disabled: !mod, onClick: open },
-        h("span.source-mark", { html: icon(twitch ? "cellular" : "play", {size:14}) }),
+        h("img.source-mark", { src: twitch ? "/twitch.svg" : "/youtube.svg", alt:"" }),
         h("span.source-name", {text: twitch && !mod && !room.activity.channel ? "Twitch" : name}),
         mod && h("span", { html: icon("chevron-down", {size:14}) })),
       !twitch && ctrl("speaker", "Volumen", toggleVolume, {needsBrowser:false}),
@@ -756,10 +815,11 @@ async function toggleFullscreen() {
   }
 }
 function applyFullscreenState(active) {
+  if (!active) delete els.app.dataset.solo
   els.app.dataset.fullscreen = String(active)
   floatingControls(false)
   if (active) {
-    displayChat(state.overlayChat !== false)
+    displayChat(els.app.dataset.solo !== "true" && state.overlayChat !== false)
     screen.orientation?.lock?.("landscape")?.catch(() => {})
   } else {
     try { screen.orientation?.unlock?.() } catch {}
@@ -1357,7 +1417,8 @@ async function start(startUrl) {
   const version = streamVersion
   room.starting = true
   renderTopbar()
-  if (isNetflix(startUrl)) showNetflix()
+  if (serviceFor(startUrl)?.id === "netflix" && els.app.dataset.solo !== "true") enterSolo()
+  showSplash(serviceFor(startUrl))
   showLoading("Arrancando el navegador compartido…")
 
   try {
@@ -1381,7 +1442,7 @@ async function join(session) {
   if (room.hb || room.starting) return
   room.starting = true
   renderTopbar()
-  if (session.service === "netflix") showNetflix()
+  showJoining(SERVICES.find(item => item.id === session.service))
   showLoading("Conectando con la sala…")
   try {
     streamUrl = session.embedUrl
@@ -1400,7 +1461,8 @@ async function join(session) {
 let streamVersion = 0
 let streamUrl = null
 function detachStream() {
-  hideNetflix()
+  hideSplash()
+  leaveSolo()
   streamVersion++
   clearTimeout(stallTimer)
   streamUrl = null
@@ -1428,7 +1490,8 @@ let reattaching = false
 
 /** The badge, with a way out for someone staring at a spinner. */
 function showStalled(text) {
-  hideNetflix()
+  hideSplash()
+  leaveSolo()
   els.badge.hidden = false
   fill(
     els.badge,
@@ -1476,6 +1539,7 @@ async function reattach() {
     }
     const { default: Hyperbeam } = await loadPlayer()
     if (version + 1 !== streamVersion || room.starting) return
+    showJoining(serviceFor(room.currentUrl))
     await attach(Hyperbeam, session)
   } catch (error) {
     room.starting = false
@@ -1489,6 +1553,7 @@ async function reattach() {
 async function attach(Hyperbeam, session) {
   showLoading("Conectando con el vídeo…")
 
+  streamPlaying = false
   const version = ++streamVersion
   streamUrl = session.embedUrl
   room.starting = true
@@ -1525,6 +1590,8 @@ async function attach(Hyperbeam, session) {
     },
     onConnectionStateChange: ({ state: connection }) => {
       if (version !== streamVersion) return
+      streamPlaying = connection === "playing"
+      checkStream()
       room.connection = connection
       if (connection === "playing") {
         clearTimeout(stallTimer)
@@ -1572,7 +1639,7 @@ async function attach(Hyperbeam, session) {
   resizeStream = createResizer()
   // A guest watches: their clicks and keys never reach the shared browser.
   room.hb.disableInput = !canModerate()
-  room.connection = "playing"
+  room.connection = streamPlaying ? "playing" : "connecting"
   clearTimeout(stallTimer)
   els.badge.hidden = true
 
@@ -1592,7 +1659,7 @@ function watchTabs() {
   hb.tabs.onUpdated.addListener((_id, changeInfo, tab) => {
     if (room.hb !== hb || tab?.active === false) return
     const url = changeInfo.url || tab?.url
-    netflixTab(url || room.currentUrl, changeInfo.status || tab?.status)
+    observeTab(url || room.currentUrl, changeInfo.status || tab?.status)
     if (!url) return
     room.currentUrl = url
     if (document.activeElement !== addressInput) addressInput.value = prettyHost(url)
@@ -1602,7 +1669,7 @@ function watchTabs() {
     .then((tabs) => {
       const tab = tabs?.[0]
       if (room.hb !== hb || !tab?.url) return
-      netflixTab(tab.url, tab.status)
+      observeTab(tab.url, tab.status)
       room.currentUrl = tab.url
       addressInput.value = prettyHost(tab.url)
     })
@@ -1644,13 +1711,13 @@ function navigate(input) {
   if (!room.hb) return start(url)
   els.overlay.hidden = true
   const hb = room.hb
-  if (isNetflix(url)) showNetflix()
-  else hideNetflix()
+  showSplash(serviceFor(url))
   hb.tabs.update({ url }).then(tab => {
-    if (room.hb === hb) netflixTab(tab?.url, tab?.status)
+    if (room.hb === hb && tab?.url) observeTab(tab.url, tab.status)
   }).catch((error) => {
     if (room.hb !== hb) return
-    hideNetflix()
+    hideSplash()
+    leaveSolo()
     toast({ title: "No se pudo abrir", text: String(error.message ?? error), color: "var(--red)" })
   })
   addressInput.blur()
@@ -2111,7 +2178,7 @@ function handleRoomEvent(event) {
       break
 
     case "activity":
-      if (!event.activity && els.app.dataset.fullscreen === "true") toggleFullscreen()
+      if (!event.activity && !room.starting && els.app.dataset.fullscreen === "true") toggleFullscreen()
       room.activity = event.activity
       renderActivityView()
       break
