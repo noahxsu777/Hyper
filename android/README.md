@@ -13,3 +13,11 @@ Para probar el protocolo, inicia Node en el puerto 3144 con una configuración d
 En la versión 3.1, arrastra el control central de la sala hacia arriba para dar más espacio al chat o hacia abajo para agrandar el vídeo. Un toque conserva la acción anterior. El tamaño es local y se guarda por orientación. En el menú de tres puntos, Tamaño del reproductor permite elegir un ajuste o restaurar el modo automático. Para verificar los límites y la persistencia de la proporción, compila PlayerSplit.java con smoke/SplitCheck.java y ejecuta app.zyraxplay.mobile.SplitCheck con -ea.
 
 La versión 3.2 notifica cambios de página y eventos de vídeo mediante un canal local de WebView. El canal solo pide volver a leer el estado. Hay un sondeo de respaldo y compensación aproximada de la demora de red. Pelis Juanita conserva los selectores públicos de título y episodio, con una segunda búsqueda en metadatos de la misma procedencia. El menú Diagnóstico de sincronización muestra una plantilla sin valores de consulta ni cookies. Solo página significa que no se detectó un vídeo controlable, incluso si la página coincide en ambos dispositivos.
+
+### Android 3.3
+
+La app usa AndroidX WebKit para instalar el controlador de vídeo en los documentos HTTPS cuando el WebView admite DOCUMENT_START_SCRIPT. Los marcos visibles comunican el tiempo y el estado del vídeo a través de MessageChannel. El reproductor del invitado puede empezar desde una portada sin metadatos y ajustar la posición en cuanto se conozca la duración. Tras tres intentos de inicio desde la portada, la app pide tocar el vídeo. En WebView antiguos sigue disponible el control del documento principal y de los marcos del mismo origen.
+
+La opción Diagnóstico de sincronización indica si está disponible el controlador de marcos. La compatibilidad depende del proveedor del vídeo, de sus permisos de reproducción y de la versión de WebView.
+
+Las pruebas de navegador en smoke/ requieren Playwright con Chromium. Desde android ejecuta `node smoke/frames.cjs prueba.webm` y `node smoke/cover.cjs prueba.webm` con un vídeo WebM local de al menos 20 segundos. Se simulan dos orígenes incrustados y un reproductor que crea el vídeo al pulsar su portada.
