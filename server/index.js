@@ -85,6 +85,7 @@ app.use(
 app.get("/api/config", (_req, res) => {
   res.json({
     configured: Boolean(hyperbeam),
+    supportsAdblock: true,
     error: configError,
     testKey: hyperbeam?.isTestKey ?? false,
     startUrl: hyperbeam?.startUrl ?? null,
@@ -225,6 +226,7 @@ app.post("/api/rooms/:code/session", async (req, res, next) => {
         .createSession({
           startUrl: req.body?.startUrl,
           economy: req.body?.economy === true,
+          adblock: req.body?.adblock === true,
         })
         .then((session) => {
           const service = req.body?.startUrl === "https://www.netflix.com" ? "netflix" : undefined

@@ -12,6 +12,12 @@ import { api } from "./core/api.js"
 
 /* ------------------------------------------------------------- catalog */
 
+export const pelisJuanita = {
+  id:"pelisjuanita", section:"Medios", name:"Pelis Juanita", tone:"#ff5845",
+  logo:"/pelisjuanita.webp", url:"https://pelisjuanita.com/inicio.php?redirect=%2Fmovies%2F",
+  desc:"Películas en el navegador compartido",
+}
+
 export const APP_CATALOG = [
   {
     id: "youtube", section: "Medios", name: "YouTube", mark: "▶", tone: "#ff0033",
@@ -25,6 +31,7 @@ export const APP_CATALOG = [
     id: "netflix", section: "Medios", name: "Netflix", mark: "N", tone: "#e50914",
     desc: "En la sala o con tu propia cuenta",
   },
+  pelisJuanita,
   {
     id: "c4", section: "Juegos", name: "Cuatro en raya", mark: "●", tone: "#e5484d",
     desc: "Conecta cuatro fichas en una fila",
@@ -187,12 +194,13 @@ export function openAppsGallery() {
                     type: "button",
                     disabled: blocked,
                     onClick: () => {
+                      if (app.url) { close(); return ctx.openBrowserApp(app) }
                       if (app.id === "netflix") { close(); return ctx.openNetflix() }
                       launchApp(app.id)
                       close()
                     },
                   },
-                  app.section === "Medios" ? h("img.app-tile__mark", { src: "/" + app.id + ".svg", alt: "" }) : h("span.app-tile__mark", { text: app.mark, style: { background: app.tone } }),
+                  app.section === "Medios" ? h("img.app-tile__mark", { src: app.logo || "/" + app.id + ".svg", alt: "" }) : h("span.app-tile__mark", { text: app.mark, style: { background: app.tone } }),
                   h("span.app-tile__name", { text: app.name }),
                   h("span.app-tile__desc", { text: app.desc }),
                 )
@@ -215,7 +223,7 @@ export function openAppsGallery() {
       h("div.sheet__text", {
         text: blocked
           ? "El navegador compartido está en marcha. Ciérralo para usar las apps: la pantalla es una."
-          : "Elige una app para toda la sala. Netflix en modo compartido usa minutos del navegador.",
+          : "Elige una app para toda la sala. Netflix y Pelis Juanita usan minutos del navegador compartido.",
       }),
       search,
       grid,
@@ -313,7 +321,7 @@ function appBar(appId, extra = null) {
   return h(
     "header.appview__bar",
     null,
-    app.section === "Medios" ? h("img.app-tile__mark", { src: "/" + app.id + ".svg", alt: "" }) : h("span.app-tile__mark", { text: app.mark, style: { background: app.tone } }),
+    app.section === "Medios" ? h("img.app-tile__mark", { src: app.logo || "/" + app.id + ".svg", alt: "" }) : h("span.app-tile__mark", { text: app.mark, style: { background: app.tone } }),
     h("span.appview__title", { text: app.name }),
     extra,
     h("span.appview__spacer"),

@@ -1,3 +1,4 @@
+import { watchPopups } from "./core/adblock.js"
 import { createPlaybackMonitor, loadPlayer, preparePlayer, sessionOptions, createResizer, streamSize, tabletSize } from "./core/playback.js"
 /**
  * ZyraxPlay.
@@ -14,13 +15,14 @@ import { api, normalizeCode, prettyHost, setRoomToken, toUrl } from "./core/api.
 import { mergeHistory, readRecent, recent, saveRecent, setClock } from "./core/history.js"
 import { connectParty } from "./core/party.js"
 import { colourFor, initialsFor, set, state } from "./core/store.js"
-import { initApps, currentVideo, openVideoSheet, launchApp, cancelIntro, openAppsGallery, renderActivity, setAppVolume, showCue } from "./apps.js"
+import { pelisJuanita, initApps, currentVideo, openVideoSheet, launchApp, cancelIntro, openAppsGallery, renderActivity, setAppVolume, showCue } from "./apps.js"
 
 /* --------------------------------------------------------------------------
    Where films live. The DRM ones are flagged honestly further down.
    -------------------------------------------------------------------------- */
 
 const SERVICES = [
+  { ...pelisJuanita, label:pelisJuanita.name },
   { label: "YouTube", url: "https://www.youtube.com", id: "youtube", tone: "#ff0033" },
   { label: "Twitch", url: "https://www.twitch.tv", id: "twitch", tone: "#9146ff" },
   { label: "Archive", url: "https://archive.org/details/feature_films", id: "archive", tone: "#3b7dd8" },
@@ -91,7 +93,7 @@ const cueLayer = h("div.cue-layer", { hidden: true })
 els.screen.append(appHost, cueLayer)
 
 initApps({
-  openNetflix, searchService, currentApp:()=>room.activity?.kind,
+  openBrowserApp, openNetflix, searchService, currentApp:()=>room.activity?.kind,
   container: appHost,
   cueLayer,
   send: (payload) => room.socket?.app(payload),
@@ -426,7 +428,7 @@ function showSplash(service) {
   if (!service) return
   pendingService = service
   tabReady = false
-  splashLogo.src = service.id === "zyraxplay-192" ? "/zyraxplay-192.png" : "/" + service.id + ".svg"
+  splashLogo.src = service.logo || (service.id === "zyraxplay-192" ? "/zyraxplay-192.png" : "/" + service.id + ".svg")
   splashLogo.alt = "Abriendo " + service.label
   splash.style.setProperty("--accent-load", service.tone)
   splash.hidden = false
@@ -481,6 +483,16 @@ function openNetflix(url = "https://www.netflix.com") {
   ])
 }
 
+function openBrowserApp(app) {
+  sheet(close => [
+    h("h2.sheet__title.yt-title",null,h("img",{src:app.logo,alt:""}),app.name),
+    h("p.sheet__text",{text:"Toda la sala verá este sitio. Evita ingresar contraseñas o datos personales."}),
+    h("button.btn",{text:"Abrir en la sala",disabled:!room.hb && !room.config?.configured,
+      onClick:()=>{close();start(app.url)}}),
+    h("button.btn",{text:"Cancelar",dataset:{tone:"quiet"},onClick:close}),
+  ])
+}
+
 function searchService(id) {
   if (!room.hb && id === "youtube") return openVideoSheet()
   if (!room.hb && id === "twitch") return pickChannel()
@@ -496,17 +508,19 @@ function searchService(id) {
       placeholder:"Escribe un título",enterkeyhint:"search",required:true})
     queueMicrotask(()=>field.focus({preventScroll:true}))
     return [
-      h("h2.sheet__title.yt-title",null,h("img",{src:"/"+id+".svg",alt:""}),service.label),
+      h("h2.sheet__title.yt-title",null,h("img",{src:service.logo || "/"+id+".svg",alt:""}),service.label),
       h("form.ytpick",{onSubmit:e=>{
         e.preventDefault()
         const q=field.value.trim()
         if (!q) return field.focus()
-        const url = new URL(service.url).origin + paths[id] + encodeURIComponent(q)
+        const url = id === pelisJuanita.id
+          ? "https://www.google.com/search?q=" + encodeURIComponent("site:pelisjuanita.com " + q)
+          : new URL(service.url).origin + paths[id] + encodeURIComponent(q)
         close()
         if (id === "netflix") openNetflix(url)
         else start(url)
       }},field,h("button.btn",{type:"submit","aria-label":"Buscar",html:icon("search",{size:22})})),
-      h("p.sheet__text",{text:"Los resultados se mostrarán en el navegador compartido."}),
+      h("p.sheet__text",{text:id === pelisJuanita.id ? "Se buscará en Google solo dentro de pelisjuanita.com. Toda la sala verá los resultados." : "Los resultados se mostrarán en el navegador compartido."}),
       h("button.btn",{text:"Cancelar",dataset:{tone:"quiet"},onClick:close}),
     ]
   })
@@ -517,9 +531,10 @@ function servicesGrid(close) {
     h("div.service-pair",null,
       h("button.service",{type:"button",onClick:()=>{
         close()
-        if (service.id === "netflix") openNetflix()
+        if (service.id === pelisJuanita.id) openBrowserApp(pelisJuanita)
+        else if (service.id === "netflix") openNetflix()
         else start(service.url)
-      }},h("img.service__dot",{src:"/"+service.id+".svg",alt:""}),service.label),
+      }},h("img.service__dot",{src:service.logo || "/"+service.id+".svg",alt:""}),service.label),
       h("button.app-search",{type:"button","aria-label":"Buscar en "+service.label,
         html:icon("search",{size:19}),onClick:()=>{close();searchService(service.id)}}))))
 }
@@ -1556,7 +1571,7 @@ async function start(startUrl) {
   try {
     const [{ default: Hyperbeam }, session] = await Promise.all([
       loadPlayer(),
-      withRoomPermission(() => api.startSession(room.code, { startUrl, ...sessionOptions(state.playback) })),
+      withRoomPermission(() => api.startSession(room.code, { startUrl, adblock:state.adblock === true, ...sessionOptions(state.playback) })),
     ])
     if (version !== streamVersion || room.status === "closed") return
     await attach(Hyperbeam, session)
@@ -1805,6 +1820,7 @@ async function attach(Hyperbeam, session) {
     return
   }
   room.hb = hb
+  room.adblockActive = session.adblock === true
   resizeStream = createResizer()
   startPlaybackMonitor(hb)
   // A guest watches: their clicks and keys never reach the shared browser.
@@ -1827,7 +1843,10 @@ async function attach(Hyperbeam, session) {
 
 function watchTabs() {
   const hb = room.hb
+  const inspectPopup = watchPopups(hb, () => room.hb === hb && isOwner() && state.adblock === true,
+    () => { if (isOwner() && state.adblock) toast({title:"No se pudo filtrar una pestaña emergente"}) })
   hb.tabs.onUpdated.addListener((_id, changeInfo, tab) => {
+    if (inspectPopup(_id, changeInfo.url || tab?.url)) return
     if (room.hb !== hb || tab?.active === false) return
     const url = changeInfo.url || tab?.url
     observeTab(url || room.currentUrl, changeInfo.status || tab?.status)
@@ -1969,8 +1988,26 @@ async function openSettings() {
       ["Código", room.code ?? "—"],
     ]
 
+    const adInfo = h("div.sheet__text",{"aria-live":"polite"})
+    function explainAdblock() {
+      const active = session && room.adblockActive
+      adInfo.textContent = active
+        ? (state.adblock ? "Bloqueador activo en el navegador compartido." : "El bloqueo de Hyperbeam se desactivará al abrir otro navegador.")
+        : !state.adblock ? "Opcional para los sitios del navegador compartido."
+        : !config?.supportsAdblock ? "Filtro de pestañas publicitarias conocidas. El bloqueo dentro de las páginas está pendiente de activar en el servidor."
+        : session ? "Filtro de pestañas activo. El bloqueo dentro de las páginas se solicita al iniciar un navegador nuevo."
+        : "Se solicitará al abrir el navegador compartido."
+      adInfo.textContent += " No afecta a los reproductores directos de YouTube y Twitch."
+    }
+    explainAdblock()
     return [
       h("div.sheet__title", { text: "Ajustes de la sala" }),
+      isOwner() && h("label.sheet__toggle",null,"Bloquear anuncios",
+        h("input",{type:"checkbox",checked:state.adblock === true,onChange:e=>{
+          set({adblock:e.target.checked})
+          explainAdblock()
+        }})),
+      isOwner() && adInfo,
       h("label.sheet__toggle.playback-choice", null, "Reproducción",
         h("select", { "aria-label":"Reproducción", onChange:e => {
           set({ playback:e.target.value })

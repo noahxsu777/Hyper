@@ -133,15 +133,28 @@ export class HyperbeamClient {
    * Start a virtual computer.
    * Resolves to `{ session_id, embed_url, admin_token }`.
    */
-  async createSession({ startUrl, width, height, economy = false } = {}) {
+  async createSession({ startUrl, width, height, economy = false, adblock = false } = {}) {
     const base = {
       start_url: startUrl || this.startUrl,
       width: width || (economy ? Math.min(960, this.width) : this.width),
       height: height || (economy ? Math.min(540, this.height) : this.height),
     }
+    if (adblock) base.adblock = true
     const basic = async () => {
-      const session = await this.#request("/vm", { method: "POST", body: { start_url: base.start_url } })
-      this.basicOnly = true
+      const body = { start_url: base.start_url }
+      if (adblock) {
+        try {
+          const filtered = await this.#request("/vm", {method:"POST", body:{ ...body, adblock:true }})
+          this.activeUserAgent = null
+          this.timeoutsApplied = false
+          this.activeOfflineTimeout = null
+          return { ...filtered, adblock:true }
+        } catch (error) {
+          if (!isRejection(error)) throw error
+        }
+      }
+      const session = await this.#request("/vm", { method:"POST", body })
+      if (!adblock) this.basicOnly = true
       this.activeUserAgent = null
       this.timeoutsApplied = false
       this.activeOfflineTimeout = null
@@ -189,9 +202,9 @@ export class HyperbeamClient {
         } else if (attempt.offline !== offline) {
           console.warn(`[hyperbeam] offline_timeout rebajado a ${attempt.offline}s (la API rechazó ${offline}s).`)
         }
-        return session
+        return adblock ? { ...session, adblock:true } : session
       } catch (err) {
-        if (restricted(err)) return basic()
+        if (restricted(err) || (adblock && isRejection(err) && /adblock/i.test(err.message))) return basic()
         if (!isRejection(err)) throw err
         lastError = err
         console.warn(`[hyperbeam] configuración rechazada: ${err.message}; probando una más conservadora`)

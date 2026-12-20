@@ -117,3 +117,44 @@ test("smooth mode reacts earlier to sustained dropped frames and ignores suspend
     assert.equal(monitor.reduced, mode === "smooth" || mode === "save")
   }
 })
+
+import { isAdDestination, watchPopups } from "../public/js/core/adblock.js"
+
+test("adblock is optional and fails open for restricted accounts",async t=>{
+  const calls=[]
+  t.mock.method(globalThis,"fetch",async (_,opts)=>{
+    const body=JSON.parse(opts.body)
+    calls.push(body)
+    if(body.adblock && calls.length>2) return Response.json({message:"feature restricted"},{status:400})
+    return Response.json({session_id:"test"})
+  })
+  const client=new HyperbeamClient({apiKey:"test"})
+  await client.createSession()
+  assert(!("adblock" in calls[0]))
+  assert.equal((await client.createSession({adblock:true})).adblock,true)
+  assert.equal(calls[1].adblock,true)
+  const fallback=await client.createSession({adblock:true})
+  assert(!fallback.adblock)
+  assert.deepEqual(Object.keys(calls.at(-1)),["start_url"])
+  await client.createSession()
+  assert(calls.at(-1).width)
+})
+
+test("popup filtering respects opt-in and keeps existing tabs and other domains",async ()=>{
+  let enabled=false,created
+  const removed=[]
+  const inspect=watchPopups({tabs:{onCreated:{addListener:f=>{created=f}},remove:id=>removed.push(id)}},()=>enabled,assert.fail)
+  const url="https://ads.doubleclick.net/x"
+  created({id:1,url})
+  enabled=true
+  assert(!inspect(1,url))
+  assert(!inspect(2,url))
+  assert(!isAdDestination("https://notdoubleclick.net/x"))
+  assert(!isAdDestination("https://example.com/?q=doubleclick.net"))
+  created({id:3,url:"about:blank"})
+  assert(inspect(3,url))
+  created({id:4,pendingUrl:url})
+  created({id:5,url:"https://pelisjuanita.com/movies/"})
+  await Promise.resolve()
+  assert.deepEqual(removed,[3,4])
+})
