@@ -319,3 +319,61 @@ img.service__dot,img.app-tile__mark,.app img.source-mark,.app[data-media=youtube
 @media(prefers-reduced-motion:reduce) {
   .sheet,.sheet__card.drawer {transition:none;animation:none}
 }
+
+/* Paired launch and search actions stay separate touch targets. */
+.tile-pair {position:relative;display:flex;min-width:0}
+.tile-pair .app-tile {width:100%}
+.app-search,.yt-title button {display:grid;place-items:center;width:44px;height:44px;color:#ddd6ff;border-radius:50%;flex:none}
+.tile-pair .app-search {position:absolute;right:6px;top:7px;background:#ffffff0c}
+.app-search:active,.yt-title button:active {background:#ffffff21}
+.service-pair {display:flex;align-items:center;background:#ffffff0c;border-radius:14px;min-width:0}
+.service-pair .service {flex:1;min-width:0;background:none;padding:8px;gap:6px;text-align:left;font-size:13px}
+.services:has(.service-pair) {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.cinema__actions .quick-service {display:flex;align-items:center;background:#17152a99;border-radius:15px;border:1px solid #fff3}
+.cinema__actions .quick-service button {background:none;color:white;border:0;min-height:42px;backdrop-filter:none;padding:0 4px 0 10px}
+.cinema__actions .quick-service .app-search {padding:0;justify-content:center;width:39px}
+.cinema__actions .quick-service:first-child {background:#fff}
+.cinema__actions .quick-service:first-child button {color:#16141f}
+@media(max-width:475px) {
+ .cinema__actions>button span {display:none}
+ .cinema__actions>button {padding:0;width:42px;justify-content:center}
+ .cinema__actions {gap:5px}
+}
+@media(max-width:350px) {
+ .cinema__actions .quick-service button {padding-left:6px;font-size:11px;gap:3px}
+ .cinema__actions .quick-service .app-search {width:32px}
+ .services:has(.service-pair) {grid-template-columns:1fr}
+}
+.yt-title {display:flex;align-items:center;gap:10px;letter-spacing:-.6px}
+.yt-title img {width:31px;height:30px;object-fit:contain}
+.yt-title button {margin-left:auto;color:white;background:#ffffff0c;width:38px;height:38px}
+.ytpick .btn {width:48px;height:48px;padding:0;border-radius:16px;display:grid;place-items:center}
+.ytpick .field {height:48px;border-radius:16px}
+.drawer-body:has(.ytsheet) {overflow:hidden;min-height:0}
+.drawer-body .ytsheet {flex:1 1 auto;min-height:0;max-height:60dvh;overscroll-behavior:contain;scrollbar-width:thin}
+.ytsearch__grid {grid-template-columns:repeat(2,minmax(0,1fr));gap:17px 12px}
+.ytresult,.yt-placeholder {min-width:0;display:flex;flex-direction:column;gap:5px}
+.ytresult__thumb {width:100%;display:block;background:#272630;border-radius:12px}
+.ytresult__thumb img {transition:opacity .2s}
+.ytresult__thumb.loading img {opacity:0}
+.ytresult__thumb img.thumb-fallback {object-fit:contain;padding:17%}
+.ytresult__channel {max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#b8b6c7}
+.yt-placeholder i {background:#ffffff14;height:12px;border-radius:6px;width:93%;margin-top:3px}
+.yt-placeholder i:last-child {width:58%}
+.ytresult__thumb.loading {background:linear-gradient(105deg,#ffffff0d 30%,#ffffff20 49%,#ffffff0d 68%);background-size:260% 100%}
+@media(prefers-reduced-motion:no-preference) {
+ .ytresult__thumb.loading {animation:thumb-load 1.4s linear infinite}
+}
+@keyframes thumb-load {from{background-position:100% 0}to{background-position:0 0}}
+.search-hint {font-size:14px;color:#c1bfd0;padding:18px 8px;text-align:center}
+.app[data-media=youtube] .appview__foot {gap:5px;padding:2px 8px}
+.app[data-media=youtube] .appview__foot .ctrl {padding:0;min-width:38px;height:40px;font-size:13px;font-weight:600}
+.app[data-media=youtube] .appview__foot input[type=range] {min-width:48px;height:38px;cursor:pointer;accent-color:#a990ff}
+.app[data-media=youtube] .appview__foot .appview__time {font-size:11px}
+@media(max-width:355px){.appview__time .total-time{display:none}}
+.address:has(.nav-page) {padding:0 3px;gap:3px}
+.address .nav-page {display:grid;place-items:center;width:34px;height:36px;flex:none}
+.address .nav-page svg {color:#e4defa;width:19px;height:19px}
+.app[data-media=youtube] .appview__foot:has(.btn:only-child) {display:none}
+.app[data-media=youtube][data-moderator=true][data-fullscreen=false]:has(.appview__foot>.btn:only-child) .screen {height:max(226px,56.25vw)}
+.app[data-fullscreen=true][data-tools=true][data-media=youtube][data-moderator=true] .appview__foot:not(:has(.btn:only-child)) {top:68px;left:10px;width:min(340px,calc(100% - 20px))}

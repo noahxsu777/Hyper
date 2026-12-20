@@ -14,7 +14,7 @@ import { api, normalizeCode, prettyHost, setRoomToken, toUrl } from "./core/api.
 import { mergeHistory, readRecent, recent, saveRecent, setClock } from "./core/history.js"
 import { connectParty } from "./core/party.js"
 import { colourFor, initialsFor, set, state } from "./core/store.js"
-import { initApps, launchApp, cancelIntro, openAppsGallery, renderActivity, setAppVolume, showCue } from "./apps.js"
+import { initApps, openVideoSheet, launchApp, cancelIntro, openAppsGallery, renderActivity, setAppVolume, showCue } from "./apps.js"
 
 /* --------------------------------------------------------------------------
    Where films live. The DRM ones are flagged honestly further down.
@@ -91,7 +91,7 @@ const cueLayer = h("div.cue-layer", { hidden: true })
 els.screen.append(appHost, cueLayer)
 
 initApps({
-  openNetflix,
+  openNetflix, searchService, currentApp:()=>room.activity?.kind,
   container: appHost,
   cueLayer,
   send: (payload) => room.socket?.app(payload),
@@ -172,7 +172,7 @@ function enableDrawer(card, close) {
   }
 
   header.onpointerdown = e => {
-    if (!e.isPrimary || e.button !== 0 || !matchMedia("(max-width:900px)").matches) return
+    if (e.target.closest("button:not(.drawer-handle)") || !e.isPrimary || e.button !== 0 || !matchMedia("(max-width:900px)").matches) return
     suppressClick = false
     drag = { id:e.pointerId, start:e.clientY, height:card.offsetHeight, last:e.clientY, time:e.timeStamp, speed:0 }
     e.target.setPointerCapture(e.pointerId)
@@ -225,15 +225,21 @@ function enableDrawer(card, close) {
 /** Modal sheet. `build(close)` returns the card's children. */
 function sheet(build, { dismissable = true } = {}) {
   const backdrop = h("div.sheet")
-  const close = () => backdrop.remove()
+  const lifetime = new AbortController()
+  const close = () => { lifetime.abort(); backdrop.remove() }
   const card = h("div.sheet__card")
   backdrop.append(card)
   if (dismissable) {
+    window.addEventListener("keydown", e => {
+      if (e.key !== "Escape" || els.sheets.lastElementChild !== backdrop) return
+      e.stopImmediatePropagation()
+      close()
+    }, {capture:true, signal:lifetime.signal})
     backdrop.addEventListener("click", (event) => {
       if (event.target === backdrop) close()
     })
   }
-  fill(card, build(close))
+  fill(card, build(close, lifetime.signal))
   if (dismissable) enableDrawer(card, close)
   els.sheets.append(backdrop)
   return close
@@ -461,13 +467,13 @@ function observeTab(url, status) {
   checkStream()
 }
 
-function openNetflix() {
+function openNetflix(url = "https://www.netflix.com") {
   sheet(close => [
     h("h2.sheet__title", { text: "Netflix" }),
     h("p.overlay__note", { text: "Todos verán la pantalla compartida. No escribas contraseñas ni datos personales. Netflix puede bloquear la reproducción." }),
     h("button.btn", { text: "Abrir en la sala", disabled: !room.hb && !room.config?.configured,
-      onClick: () => { close(); enterSolo(); start("https://www.netflix.com") } }),
-    !room.hb && h("button.btn", { text: "Sincronizar por separado", onClick: () => {
+      onClick: () => { close(); enterSolo(); start(url) } }),
+    !room.hb && url === "https://www.netflix.com" && h("button.btn", { text: "Sincronizar por separado", onClick: () => {
       close()
       launchApp("netflix")
     } }),
@@ -475,23 +481,53 @@ function openNetflix() {
   ])
 }
 
+function searchService(id) {
+  if (!room.hb && id === "youtube") return openVideoSheet()
+  if (!room.hb && id === "twitch") return pickChannel()
+  const service = SERVICES.find(s=>s.id === id)
+  if (!service) return
+  if (id === "disney") return start(service.url + "/search")
+  const paths = {
+    netflix:"/search?q=", youtube:"/results?search_query=", twitch:"/search?term=",
+    archive:"/search?query=", vimeo:"/search?q=", plex:"/search?q=", prime:"/search?phrase=",
+  }
+  sheet(close => {
+    const field = h("input.field",{type:"search","aria-label":"Buscar en "+service.label,
+      placeholder:"Escribe un título",enterkeyhint:"search",required:true})
+    queueMicrotask(()=>field.focus({preventScroll:true}))
+    return [
+      h("h2.sheet__title.yt-title",null,h("img",{src:"/"+id+".svg",alt:""}),service.label),
+      h("form.ytpick",{onSubmit:e=>{
+        e.preventDefault()
+        const q=field.value.trim()
+        if (!q) return field.focus()
+        const url = new URL(service.url).origin + paths[id] + encodeURIComponent(q)
+        close()
+        if (id === "netflix") openNetflix(url)
+        else start(url)
+      }},field,h("button.btn",{type:"submit","aria-label":"Buscar",html:icon("search",{size:22})})),
+      h("p.sheet__text",{text:"Los resultados se mostrarán en el navegador compartido."}),
+      h("button.btn",{text:"Cancelar",dataset:{tone:"quiet"},onClick:close}),
+    ]
+  })
+}
+
 function servicesGrid(close) {
-  return h(
-    "div.services",
-    null,
-    ...SERVICES.map((service) =>
-      h(
-        "button.service",
-        {
-          type: "button",
-          title: service.drm ? `${service.label} — usa DRM, puede no reproducir` : service.label,
-          onClick: () => { close(); service.id === "netflix" ? openNetflix() : start(service.url) },
-        },
-        h("img.service__dot", { src: "/" + service.id + ".svg", alt: "" }),
-        h("span", { text: service.label }),
-      ),
-    ),
-  )
+  return h("div.services",null,...SERVICES.map(service =>
+    h("div.service-pair",null,
+      h("button.service",{type:"button",onClick:()=>{
+        close()
+        if (service.id === "netflix") openNetflix()
+        else start(service.url)
+      }},h("img.service__dot",{src:"/"+service.id+".svg",alt:""}),service.label),
+      h("button.app-search",{type:"button","aria-label":"Buscar en "+service.label,
+        html:icon("search",{size:19}),onClick:()=>{close();searchService(service.id)}}))))
+}
+
+function quickService(id,label) {
+  return h("div.quick-service",null,
+    h("button",{onClick:()=>launchApp(id)},h("img",{src:"/"+id+".svg",alt:"",width:20,height:18}),label),
+    h("button.app-search",{"aria-label":"Buscar en "+label,html:icon("search",{size:17}),onClick:()=>searchService(id)}))
 }
 
 function pickChannel() {
@@ -500,9 +536,15 @@ function pickChannel() {
     function play() {
       const channel = input.value.trim()
       if (!channel) return input.focus()
-      room.socket.app({ action: "channel", channel })
+      if (!/^[a-z0-9_]{3,25}$/i.test(channel.replace(/^.*twitch\.tv\//i,"").split(/[/?#]/)[0])) {
+        input.setCustomValidity("Escribe un canal o enlace de Twitch válido.")
+        input.reportValidity()
+        return
+      }
+      room.socket.app({ action: room.activity?.kind === "twitch" ? "channel" : "open", app:"twitch", channel })
       close()
     }
+    input.oninput = () => input.setCustomValidity("")
     input.onkeydown = e => { if (e.key === "Enter") play() }
     return [h("h2.sheet__title", { text: "Twitch" }), input,
       h("button.btn", { text: "Ver canal", onClick: play }),
@@ -520,7 +562,6 @@ function showIdle(note) {
   const owner = room.viewers.find(v => v.id === room.ownerId)?.name
   const connected = room.status === "connected"
   const host = canModerate() && connected
-  const launch = launchApp
   showOverlay([
     h("div.cinema",
       null,
@@ -531,10 +572,10 @@ function showIdle(note) {
         h("div.cinema__label", null, h("img", {src:"/zyraxplay-192.png",alt:"",width:24,height:24}), "ZYRAXPLAY"),
         h("h1", { text: !connected ? "Conectando…" : host ? "¿Qué vemos hoy?" : "Sala de espera" }),
         host ? h("div.cinema__actions", null,
-          h("button", { onClick: () => launch("youtube"), }, h("img",{src:"/youtube.svg",alt:"",width:20,height:18}), " YouTube"),
-          h("button", { onClick: () => launch("twitch"), }, h("img",{src:"/twitch.svg",alt:"",width:20,height:18}), " Twitch"),
+          quickService("youtube","YouTube"),
+          quickService("twitch","Twitch"),
           room.config?.configured && h("button", {
-            "aria-label":"Abrir navegador", onClick: () => start(), html: icon("globe",{size:17}) + " Navegar",
+            "aria-label":"Abrir navegador", onClick: () => start(), html: icon("globe",{size:17}) + "<span>Navegar</span>",
           }))
         : h("p", { text: connected ? (owner || "El anfitrión") + " elegirá el video." : "Sincronizando la sala" }),
         note && h("small", {text:note})
@@ -576,6 +617,15 @@ const addressInput = h("input", {
 })
 
 /** Most players answer to the same keys, so this is our transport bar. */
+function historyButton(method, label, glyph) {
+  return h("button.nav-page",{type:"button","aria-label":label,html:icon(glyph,{size:18}),
+    onClick:async()=>{
+      if (!room.hb || !canModerate()) return
+      try { await room.hb.tabs[method]() }
+      catch { toast({title:"No hay otra página en esa dirección"}) }
+    }})
+}
+
 function tapKey(key) {
   if (!room.hb || !canModerate()) return
   room.hb.sendEvent({ type: "keydown", key })
@@ -757,13 +807,13 @@ function renderControls() {
   if (media) {
     const twitch = room.activity.kind === "twitch"
     const name = twitch ? room.activity.channel || "Elegir canal" : "YouTube"
-    const open = () => twitch ? pickChannel() : appHost.querySelector(".appview__foot .btn")?.click()
+    const open = () => twitch ? pickChannel() : openVideoSheet()
     const mod = canModerate()
     fill(els.controls,
-      h("button.now-playing", { disabled: !mod, onClick: open },
+      h("button.now-playing", { disabled: !mod, onClick: open, "aria-label":mod ? "Buscar en " + (twitch ? "Twitch" : "YouTube") : name },
         h("img.source-mark", { src: twitch ? "/twitch.svg" : "/youtube.svg", alt:"" }),
         h("span.source-name", {text: twitch && !mod && !room.activity.channel ? "Twitch" : name}),
-        mod && h("span", { html: icon("chevron-down", {size:14}) })),
+        mod && h("span", { html: icon("search", {size:18}) })),
       !twitch && ctrl("speaker", "Volumen", toggleVolume, {needsBrowser:false}),
       ctrl("screen", "Modo cine", toggleTheatre, {needsBrowser:false, dataset:{on:String(state.theatre)}}),
       ctrl("expand", "Pantalla completa", toggleFullscreen, {needsBrowser:false}),
@@ -777,7 +827,7 @@ function renderControls() {
       "div.controls__group",
       null,
       ctrl("backward", "Retroceder", () => tapKey("ArrowLeft"), { title: "Retroceder (←)" }),
-      ctrl("play", "Reproducir o pausar", () => tapKey(" "), {
+      ctrl("play", "Reproducir o pausar", () => tapKey(serviceFor(room.currentUrl)?.id === "youtube" ? "k" : " "), {
         dataset: { primary: "true" },
         title: "Reproducir / pausar (espacio)",
       }),
@@ -787,8 +837,9 @@ function renderControls() {
       ? h(
           "div.address",
           null,
-          h("span", { html: icon("search", { size: 15 }) }),
+          historyButton("goBack", "Página anterior", "chevron-left"),
           addressInput,
+          historyButton("goForward", "Página siguiente", "chevron-right"),
         )
       : h("div.address.address--readonly", null, h("span", {
           text: room.hb ? prettyHost(room.currentUrl) : "Esperando a la sala…",
@@ -1471,14 +1522,18 @@ async function withRoomPermission(action) {
           reject(Error("Sin respuesta de la sala. Comprueba tu conexión."))
         }, 9500)
         window.addEventListener("room-synced", done, {once:true})
-        room.socket.sync()
+        if (attempt === 2) room.socket.reconnect()
+        else room.socket.sync()
       })
     }
     if (!canModerate() || !room.token) throw Error("Solo el anfitrión o un moderador pueden controlar el navegador.")
     try { return await action() }
     catch (err) {
       if (err.status !== 401) throw err
-      if (attempt === 2) throw Error("El servidor no pudo sincronizar tu permiso. Puedes seguir usando el chat y las apps.")
+      if (/hyperbeam|api key/i.test(err.message) || err.details) {
+        throw Error("Hyperbeam rechazó la clave del servidor. Revisa la clave y los minutos de prueba disponibles.")
+      }
+      if (attempt === 2) throw Error("No se pudo validar la sala. Intenta abrir el navegador otra vez.")
       await new Promise(resolve => setTimeout(resolve, 300 * (attempt + 1)))
     }
   }
@@ -2022,7 +2077,7 @@ for (const type of ["keydown", "keyup"]) {
   window.addEventListener(
     type,
     (event) => {
-      if (!room.hb || !canModerate() || isTyping() || event.metaKey || event.ctrlKey || event.altKey) return
+      if (!room.hb || !canModerate() || els.sheets.childElementCount || isTyping() || event.metaKey || event.ctrlKey || event.altKey) return
       // The film gets the key; the page should not also scroll.
       if ([" ", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {
         event.preventDefault()

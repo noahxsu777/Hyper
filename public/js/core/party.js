@@ -122,6 +122,7 @@ export function connectParty({ code, name, clientId, onEvent }) {
     },
     close,
     sync: resume,
+    reconnect: open,
     earlier: before => send({ type: "earlier", before }),
     ready: (ready) => send({ type: "ready", ready }),
   }

@@ -13,7 +13,7 @@ async function request(path, options = {}) {
   const res = await fetch(path, {
     headers: {
       "Content-Type": "application/json",
-      ...(roomToken ? { "x-room-token": roomToken } : {}),
+      ...(roomToken && path.endsWith("/session") ? { "x-room-token": roomToken } : {}),
     },
     ...options,
     body: options.body ? JSON.stringify(options.body) : undefined,
@@ -38,7 +38,7 @@ export const api = {
     request(`/api/gifs?q=${encodeURIComponent(query)}&offset=${offset}`),
 
   /** YouTube search for the synced player, proxied through our server. */
-  youtube: (query) => request(`/api/youtube?q=${encodeURIComponent(query)}`),
+  youtube: (query, signal) => request(`/api/youtube?q=${encodeURIComponent(query)}`, { signal }),
 
   /** Open a new room; resolves to its code. */
   createRoom: () => request("/api/rooms", { method: "POST" }),
@@ -58,7 +58,7 @@ export const api = {
 
   /** Start this room's shared browser, or join the one already running. */
   startSession: (code, options = {}) =>
-    request(`/api/rooms/${encodeURIComponent(code)}/session`, { method: "POST", body: options }),
+    request(`/api/rooms/${encodeURIComponent(code)}/session`, { method: "POST", body: { ...options, token:roomToken } }),
 
   /** The room's running session, or null when there is none. */
   async getSession(code) {
@@ -72,7 +72,7 @@ export const api = {
 
   /** Shut the room's browser down so it stops consuming minutes. */
   endSession: (code) =>
-    request(`/api/rooms/${encodeURIComponent(code)}/session`, { method: "DELETE" }),
+    request(`/api/rooms/${encodeURIComponent(code)}/session`, { method: "DELETE", body:{token:roomToken} }),
 }
 
 /**

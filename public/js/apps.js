@@ -52,6 +52,104 @@ export function initApps(context) {
   ctx = context
 }
 
+const videoCache = new Map()
+
+function videoCard(video, index, play) {
+  const preview = h("span.ytresult__thumb.loading")
+  const image = h("img", { alt:"", decoding:"async", loading:index < 6 ? "eager" : "lazy",
+    fetchpriority:index < 2 ? "high" : "auto" })
+  image.onload = () => preview.classList.remove("loading")
+  image.onerror = () => {
+    if (video.thumb && image.src !== video.thumb && !image.dataset.retried) {
+      image.dataset.retried = "1"
+      image.src = video.thumb
+      return
+    }
+    preview.classList.remove("loading")
+    image.onerror = null
+    image.className = "thumb-fallback"
+    image.src = "/youtube.svg"
+  }
+  image.src = "https://i.ytimg.com/vi/" + encodeURIComponent(video.id) + "/mqdefault.jpg"
+  preview.append(image)
+  if (video.duration) preview.append(h("span.ytresult__time",{text:video.duration}))
+  return h("button.ytresult", {type:"button",onClick:()=>play(video.id)},preview,
+    h("span.ytresult__title",{text:video.title}), h("span.ytresult__channel",{text:video.channel}))
+}
+
+export function openVideoSheet() {
+  ctx.sheet((close, lifetime) => {
+    const grid = h("div.ytsheet", { "aria-live":"polite" })
+    const field = h("input.field", {type:"search", placeholder:"Video, artista o enlace",
+      "aria-label":"Buscar en YouTube", enterkeyhint:"search", autocomplete:"off", maxlength:500})
+    let controller, activeKey
+    function stop() {
+      controller?.abort()
+      activeKey = null
+    }
+    lifetime.addEventListener("abort", stop, {once:true})
+    function play(video) {
+      ctx.send({action:ctx.currentApp() === "youtube" ? "video" : "open",app:"youtube",video})
+      close()
+    }
+    function hint(text) { fill(grid,h("p.search-hint",{text})) }
+    function show(videos) {
+      if (!videos.length) return hint("Sin resultados. Prueba con otro nombre.")
+      fill(grid,h("div.ytsearch__grid",null,...videos.map((v,i)=>videoCard(v,i,play))))
+      grid.scrollTop = 0
+    }
+    async function run() {
+      const query = field.value.trim()
+      if (!query) return field.focus()
+      if (/^[\w-]{11}$/.test(query) || /^(?:https?:\/\/)?(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be)\//i.test(query)) return play(query)
+      field.blur()
+      const key = query.toLowerCase()
+      if (activeKey === key) return
+      stop()
+      const saved = videoCache.get(key)
+      if (saved && Date.now() - saved.time < 300000) return show(saved.videos)
+      activeKey = key
+      const task = controller = new AbortController()
+      const timeout = setTimeout(()=>task.abort(),12000)
+      grid.setAttribute("aria-busy","true")
+      fill(grid,h("div.ytsearch__grid",{"aria-label":"Buscando videos"},
+        ...Array.from({length:6},()=>h("div.yt-placeholder",null,h("span.ytresult__thumb.loading"),h("i"),h("i")))))
+      grid.scrollTop = 0
+      try {
+        const { videos } = await api.youtube(query,task.signal)
+        if (task.signal.aborted || lifetime.aborted || controller !== task) return
+        videoCache.set(key,{time:Date.now(),videos})
+        if (videoCache.size > 20) videoCache.delete(videoCache.keys().next().value)
+        show(videos)
+      } catch {
+        if (controller !== task || lifetime.aborted || !activeKey) return
+        fill(grid,h("p.search-hint",{text:"No se pudo cargar la búsqueda. También puedes pegar un enlace."}),
+          h("button.btn",{text:"Reintentar",onClick:run}))
+      } finally {
+        clearTimeout(timeout)
+        if (controller === task) {
+          activeKey = null
+          grid.setAttribute("aria-busy","false")
+        }
+      }
+    }
+    field.oninput = () => {
+      stop()
+      grid.removeAttribute("aria-busy")
+      fill(grid)
+    }
+    field.onkeydown = e => { if (e.key === "Escape") close() }
+    queueMicrotask(()=>{ if(field.isConnected) field.focus({preventScroll:true}) })
+    return [
+      h("div.sheet__title.yt-title",null,h("img",{src:"/youtube.svg",alt:""}),"YouTube",
+        h("button",{type:"button","aria-label":"Cerrar búsqueda",html:icon("x",{size:19}),onClick:close})),
+      h("form.ytpick",{onSubmit:e=>{e.preventDefault();run()}},field,
+        h("button.btn",{type:"submit","aria-label":"Buscar",html:icon("search",{size:22})})),
+      grid,
+    ]
+  })
+}
+
 /* -------------------------------------------------------------- gallery */
 
 export function openAppsGallery() {
@@ -82,8 +180,8 @@ export function openAppsGallery() {
             null,
             ...matches
               .filter((app) => app.section === section)
-              .map((app) =>
-                h(
+              .map((app) => {
+                const tile = h(
                   "button.app-tile",
                   {
                     type: "button",
@@ -97,8 +195,13 @@ export function openAppsGallery() {
                   app.section === "Medios" ? h("img.app-tile__mark", { src: "/" + app.id + ".svg", alt: "" }) : h("span.app-tile__mark", { text: app.mark, style: { background: app.tone } }),
                   h("span.app-tile__name", { text: app.name }),
                   h("span.app-tile__desc", { text: app.desc }),
-                ),
-              ),
+                )
+                if (app.section !== "Medios") return tile
+                return h("div.tile-pair",null,tile,
+                  h("button.app-search", {type:"button",disabled:blocked,
+                    "aria-label":"Buscar en "+app.name,html:icon("search",{size:19}),
+                    onClick:()=>{close();ctx.searchService(app.id)}}))
+              }),
           ),
         ]),
       )
@@ -262,6 +365,7 @@ const mmss = (seconds) => {
 function youtubeView() {
   let player = null
   let playerId = null
+  let ready = false, scrubbing = false, lastState = -1
   let dead = false
   let failed = false
   // The room's clock: position at the moment the last event arrived.
@@ -289,7 +393,7 @@ function youtubeView() {
     try {
       if (!player) loader.start()
       const YT = await loadYouTubeApi()
-      if (dead) return
+      if (dead || videoId !== synced.videoId) return
       if (!player) {
         player = new YT.Player(playerHost.firstChild, {
           videoId,
@@ -300,11 +404,15 @@ function youtubeView() {
           playerVars: { controls: 0, disablekb: 1, rel: 0, playsinline: 1 },
           events: {
             onReady: () => {
+              if (dead) return
+              ready = true
               loader.finish()
               playerId = videoId
               player.setVolume(appVolume)
-              applySync(true)
+              if (playerId !== synced.videoId) ensurePlayer(synced.videoId)
+              else applySync(true)
             },
+            onStateChange: playerState,
             onError: (event) => {
               loader.finish()
               cancelIntro()
@@ -319,9 +427,11 @@ function youtubeView() {
             },
           },
         })
-      } else if (playerId !== videoId) {
+      } else if (ready && playerId !== videoId) {
+        lastState = -1
         playerId = videoId
-        player.loadVideoById(videoId, localPosition())
+        if (synced.playing) player.loadVideoById(videoId, localPosition())
+        else player.cueVideoById(videoId, localPosition())
       }
     } catch {
       loader.finish()
@@ -331,135 +441,98 @@ function youtubeView() {
     }
   }
 
-  /** Pull the local player onto the room's clock. */
+  // Only an explicit room update may resume playback. The clock corrects drift
+  // while the iframe is playing, never while paused or buffering.
   function applySync(hard = false) {
-    if (!player?.seekTo || playerId !== synced.videoId) return
-    const drift = Math.abs((player.getCurrentTime?.() ?? 0) - localPosition())
-    if (hard || drift > 1.5) player.seekTo(localPosition(), true)
-    if (synced.playing) player.playVideo?.()
-    else player.pauseVideo?.()
+    if (!ready || !player?.seekTo || playerId !== synced.videoId) return
+    const target = localPosition()
+    const drift = Math.abs((player.getCurrentTime?.() ?? 0) - target)
+    if (!synced.playing) player.pauseVideo?.()
+    if (hard || drift > 1.5) player.seekTo(target, true)
+    if (synced.playing && player.getPlayerState?.() !== 1) player.playVideo?.()
+    if (!synced.playing && drift > 1.5) player.pauseVideo?.()
   }
 
-  const timeLabel = h("span.appview__time", { text: "0:00" })
-  const seekBar = h("input", {
-    type: "range", min: "0", max: "100", step: "1", value: "0",
-    "aria-label": "Posición del vídeo",
-    onInput: () => ctx.send({ action: "seek", position: Number(seekBar.value) }),
-  })
-
-  const ticker = setInterval(() => {
-    if (!synced.videoId) return
-    timeLabel.textContent = mmss(localPosition())
-    const duration = player?.getDuration?.() ?? 0
-    if (duration > 0) {
-      seekBar.max = String(Math.floor(duration))
-      if (document.activeElement !== seekBar) seekBar.value = String(Math.floor(localPosition()))
+  function togglePlay(playing, fromPlayer = false) {
+    if (!ctx.canModerate() || !synced.videoId || playing === synced.playing) return
+    if (!ctx.send({action:playing ? "play" : "pause"})) {
+      say("Sin conexión. Espera a que vuelva la sala.")
+      return
     }
-    if (synced.playing) applySync()
+    synced = {...synced,position:localPosition(),playing,receivedAt:Date.now()}
+    if (!fromPlayer && ready) {
+      if (playing) player.playVideo?.()
+      else player.pauseVideo?.()
+    }
+    drawFoot()
+  }
+
+  function playerState(event) {
+    if (!ready || dead || playerId !== synced.videoId) return
+    const previous = lastState
+    lastState = event.data
+    if (event.data === 1 && !synced.playing) player.pauseVideo?.()
+    if (event.data === 2 && previous === 1 && synced.playing && !scrubbing) togglePlay(false,true)
+    if (event.data === 0 && synced.playing) togglePlay(false,true)
+  }
+
+  const elapsed = h("span",{text:"0:00"})
+  const total = h("span.total-time")
+  const timeLabel = h("span.appview__time", null, elapsed, total)
+  function seek(position) {
+    if (!ready || !ctx.canModerate()) return
+    const target = Math.max(0, Math.min(player.getDuration?.() || 86400, position))
+    if (!ctx.send({action:"seek",position:target})) return
+    synced = {...synced, position:target, receivedAt:Date.now()}
+    player.seekTo(target,true)
+    if (!synced.playing) player.pauseVideo?.()
+    elapsed.textContent = mmss(target)
+    seekBar.value = String(target)
+  }
+  const seekBar = h("input", {
+    type:"range",min:"0",max:"100",step:"1",value:"0",disabled:true,
+    "aria-label":"Posición del vídeo",
+    onInput:()=>{ scrubbing=true; elapsed.textContent=mmss(Number(seekBar.value)) },
+    onChange:()=>{ scrubbing=false; seek(Number(seekBar.value)) },
+    onPointercancel:()=>{ scrubbing=false },
+    onBlur:()=>{ scrubbing=false },
+  })
+  const ticker = setInterval(() => {
+    if (!synced.videoId || !ready || scrubbing) return
+    const duration = player.getDuration?.() || 0
+    const position = localPosition()
+    elapsed.textContent = mmss(Math.min(position,duration || Infinity))
+    total.textContent = duration ? " / " + mmss(duration) : ""
+    seekBar.disabled = !duration
+    if (duration) {
+      seekBar.max = String(Math.floor(duration))
+      seekBar.value = String(Math.floor(position))
+    }
+    const status = player.getPlayerState?.()
+    if (!synced.playing && status === 1) player.pauseVideo?.()
+    if (synced.playing && status === 1 && Math.abs(player.getCurrentTime() - position) > 2) {
+      player.seekTo(position,true)
+    }
   }, 750)
-
-  /* Choosing a video happens in its own sheet, never on top of the film: the
-     screen belongs to the iframe alone. One box, two behaviours — a pasted
-     link plays straight away, anything else searches through our server,
-     which asks YouTube's own web API; no key of ours is involved. */
-
-  const looksLikeVideo = (value) =>
-    /^[\w-]{11}$/.test(value.trim()) || /youtube\.com|youtu\.be/.test(value)
-
-  const playVideo = (video) => {
-    ctx.send({ action: synced.videoId ? "video" : "open", app: "youtube", video })
-  }
-
-  function openVideoSheet() {
-    ctx.sheet((close) => {
-      const grid = h("div.ytsheet")
-      const field = h("input.field", {
-        type: "search",
-        placeholder: "Busca en YouTube o pega un enlace",
-        "aria-label": "Buscar en YouTube",
-      })
-
-      const run = async () => {
-        const value = field.value.trim()
-        if (!value) return
-        if (looksLikeVideo(value)) {
-          playVideo(value)
-          close()
-          return
-        }
-        fill(grid, h("div.spinner"), h("p.appview__note", { text: `Buscando «${value}»…` }))
-        try {
-          const { videos } = await api.youtube(value)
-          fill(
-            grid,
-            videos.length === 0 ? h("p.appview__note", { text: "Nada con ese nombre." }) : null,
-            h(
-              "div.ytsearch__grid",
-              null,
-              ...videos.map((video) =>
-                h(
-                  "button.ytresult",
-                  {
-                    type: "button",
-                    onClick: () => {
-                      playVideo(video.id)
-                      close()
-                    },
-                  },
-                  h(
-                    "span.ytresult__thumb",
-                    null,
-                    h("img", { src: video.thumb, alt: "", loading: "lazy" }),
-                    video.duration ? h("span.ytresult__time", { text: video.duration }) : null,
-                  ),
-                  h("span.ytresult__title", { text: video.title }),
-                  h("span.ytresult__channel", { text: video.channel }),
-                ),
-              ),
-            ),
-          )
-        } catch (error) {
-          fill(
-            grid,
-            h("p.appview__note", { text: `La búsqueda no funcionó: ${error.message}` }),
-            h("p.appview__note", { text: "Pegar un enlace de YouTube sigue funcionando." }),
-          )
-        }
-      }
-
-      field.addEventListener("keydown", (event) => {
-        if (event.key === "Enter") run()
-      })
-      setTimeout(() => field.focus({ preventScroll: true }), 60)
-
-      return [
-        h("div.sheet__title", { text: "Elegir vídeo" }),
-        h("div.ytpick", null, field, h("button.btn", { type: "button", text: "Buscar", onClick: run })),
-        grid,
-        h("button.btn", { type: "button", dataset: { tone: "quiet" }, text: "Cerrar", onClick: close }),
-      ]
-    })
-  }
 
   function drawFoot() {
     if (!ctx.canModerate()) {
-      fill(foot, h("span.appview__note", { text: "Quien lleva la sala elige el vídeo. Tú controlas tu volumen." }))
+      fill(foot,timeLabel,h("span.appview__note",{text:"Reproducción sincronizada"}))
       return
     }
-    fill(
-      foot,
-      h("button.ctrl", {
-        type: "button",
-        dataset: { primary: "true" },
-        "aria-label": synced.playing ? "Pausar para todos" : "Reproducir para todos",
-        disabled: !synced.videoId,
-        html: icon(synced.playing ? "pause" : "play", { size: 18 }),
-        onClick: () => ctx.send({ action: synced.playing ? "pause" : "play" }),
-      }),
-      timeLabel,
-      seekBar,
-      h("button.btn", { type: "button", text: "Buscar vídeo", onClick: openVideoSheet }),
-    )
+    if (!synced.videoId) {
+      fill(foot,h("button.btn",{type:"button",text:"Buscar vídeo",onClick:openVideoSheet}))
+      return
+    }
+    const skip = seconds => h("button.ctrl", {type:"button",text:seconds < 0 ? "−10" : "+10",
+      "aria-label":seconds < 0 ? "Retroceder 10 segundos" : "Avanzar 10 segundos",
+      onClick:()=>seek(localPosition()+seconds)})
+    fill(foot, h("button.ctrl", {
+      type:"button",dataset:{primary:"true"},
+      "aria-label":synced.playing ? "Pausar para todos" : "Reproducir para todos",
+      html:icon(synced.playing ? "pause" : "play",{size:20}),
+      onClick:()=>togglePlay(!synced.playing),
+    }),skip(-10),seekBar,skip(10),timeLabel)
   }
 
   return {
@@ -472,6 +545,7 @@ function youtubeView() {
         position: Number(activity.position) || 0,
         receivedAt: Date.now(),
       }
+      if (changed) { scrubbing = false; seekBar.disabled = true; seekBar.value = "0"; elapsed.textContent = "0:00"; total.textContent = "" }
       playerHost.hidden = !synced.videoId
       if (!synced.videoId) say("Toca YouTube para buscar un video o pegar un enlace.")
       else {
