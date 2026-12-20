@@ -183,7 +183,8 @@ public class Main extends Activity {
   String type=j.optString("type");
   if(type.equals("welcome")||type.equals("presence")){
    if(type.equals("welcome")){
-    waitingSince=0;nextCheck=SystemClock.elapsedRealtime()+15000;
+    if(welcomeSeen&&waitingSince>0&&now()-waitingSince<1800)oneWay=Math.min(350,(now()-waitingSince)/2);
+    ui.removeCallbacks(commitActivity);waitingSince=0;nextCheck=SystemClock.elapsedRealtime()+15000;
     boolean first=!welcomeSeen;retries=0;role=j.optString("role");myId=j.optJSONObject("you").optString("id");prefs.edit().putString("last",roomCode).apply();
     if(!welcomeSeen){
      JSONArray history=j.optJSONArray("history");feed.removeAllViews();if(history!=null)for(int i=0;i<history.length();i++)chat(history.optJSONObject(i),false);
@@ -191,7 +192,7 @@ public class Main extends Activity {
     }
     if(first&&web==null)emptyStage();
     JSONObject a=j.optJSONObject("activity");
-    sync(a);
+    sync(a);wakePlayer();
    }
    roster=j.optJSONArray("viewers");locked=j.optBoolean("locked");
    control.setText(host()?"Apps":"Sala");
@@ -200,7 +201,8 @@ public class Main extends Activity {
   else if(type.equals("role")){role=j.optString("role");control.setText(host()?"Apps":"Sala");}
   else if(type.equals("activity")){
    queued=j.optJSONObject("activity");ui.removeCallbacks(commitActivity);
-   ui.postDelayed(commitActivity,85);
+   if(wire.nativeWatch)commitActivity.run();
+   else ui.postDelayed(commitActivity,12);
   }
   else if(type.equals("app-denied")){resetWatch();caption.setText("Sin control");toast(j.optString("reason"));}
   else if(type.equals("disconnected")){
@@ -212,7 +214,7 @@ public class Main extends Activity {
  void bottom(){scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));}
  void chat(JSONObject m,boolean live){
   if(m==null)return;
-  if("system".equals(m.optString("kind"))&&m.optString("text").endsWith("ha abierto Netflix"))return;
+  if("system".equals(m.optString("kind"))&&m.optString("text").matches(".* ha abierto Netflix( sincronizado)?"))return;
   String body=m.optString("text",m.optString("char","GIF")),who=m.optString("name");
   boolean mine=myId.equals(m.optString("viewerId","?"));
   long remain=m.optLong("at",System.currentTimeMillis())+43200000L-System.currentTimeMillis();
@@ -282,8 +284,30 @@ public class Main extends Activity {
    prefs.edit().putBoolean(i==0?"filter":"tablet",on).apply();
   }).setPositiveButton("Guardar",(d,i)->{if(web!=null){web.getSettings().setUserAgentString(prefs.getBoolean("tablet",true)?IPAD:WebSettings.getDefaultUserAgent(this));web.reload();}}).show();
  }
+ void diagnostics(){
+  String address=web==null?null:web.getUrl();
+  if(address==null||!valid(Uri.parse(address),app)||privatePage(address)){toast("Abre una ficha pública para ver el diagnóstico");return;}
+  Uri u=Uri.parse(address);
+  StringBuilder pattern=new StringBuilder();
+  for(String segment:u.getPathSegments()){
+   pattern.append('/');
+   if(segment.matches("(?i)(movie[s]?|serie[s]?|play|ver|watch|pelicula[s]?|episode|video|player|detail|index|inicio|show|tv|es|[a-zA-Z_]{1,20}[.]php)"))pattern.append(segment);
+   else pattern.append(segment.matches("[0-9]+")?"{número}":"{texto}");
+  }
+  if(pattern.length()==0)pattern.append("/");
+  StringJoiner params=new StringJoiner("&");
+  for(String arg:u.getQueryParameterNames())if(arg.matches("[a-zA-Z_]{1,24}"))params.add(arg+"=…");
+  if(params.length()>0)pattern.append('?').append(params);
+  if(u.getFragment()!=null)pattern.append("#…");
+  String report=label(app)+" · 3.2\n"+pattern+"\n"+(pagePath(address)==null?"Sin ruta reconocida":"Ruta reconocida")+" · "+caption.getText();
+  new AlertDialog.Builder(this).setTitle("Diagnóstico de sincronización").setMessage(report)
+   .setPositiveButton("Copiar",(d,i)->{
+    ((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("ZyraxPlay",report));
+    toast("Diagnóstico copiado");
+   }).setNegativeButton("Cerrar",null).show();
+ }
  void options(){
-  String[] items={"Volver al vídeo de la sala","Recargar plataforma","Ajustes","Abrir en la app oficial o navegador",host()?"Cerrar para todos":"Cerrar mi reproductor","Salir de la sala","Iniciar sesión en Netflix","Tamaño del reproductor"};
+  String[] items={"Volver al vídeo de la sala","Recargar plataforma","Ajustes","Abrir en la app oficial o navegador",host()?"Cerrar para todos":"Cerrar mi reproductor","Salir de la sala","Iniciar sesión en Netflix","Tamaño del reproductor","Diagnóstico de sincronización"};
   new AlertDialog.Builder(this).setTitle(web==null?"ZyraxPlay":label(app)+" · "+Uri.parse(target).getHost()).setItems(items,(d,i)->{
    if(i==0)follow();
    if(i==1&&web!=null)web.reload();
@@ -295,6 +319,7 @@ public class Main extends Activity {
    }
    if(i==5)confirmExit();
    if(i==7)sizePicker();
+   if(i==8)diagnostics();
    if(i==6){
     if(!app.equals("netflix")){toast("Primero abre Netflix en la sala");return;}
     if(web!=null&&app.equals("netflix"))web.loadUrl("https://www.netflix.com/login");
@@ -407,7 +432,7 @@ public class Main extends Activity {
  }
  void destroyPlayer(){
   exitVideo();if(expanded)expand();
-  loading=false;
+  stopSignals();loading=false;
   if(web!=null){WebView old=web;web=null;stage.removeView(old);old.stopLoading();old.setWebChromeClient(null);old.destroy();}
   getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);app="";target="";playing=false;
  }
@@ -422,7 +447,7 @@ public class Main extends Activity {
   if(appsDialog!=null)appsDialog.dismiss();
   destroyPlayer();stage.removeAllViews();app=key;target=url;solo=own;
   caption.setText(own?"Ver juntos":"En sala");
-  noVideoSince=now();lastLocal="";
+  noVideoSince=now();
   WebView player=web=new WebView(this);player.setBackgroundColor(Color.BLACK);
   WebSettings cfg=player.getSettings();cfg.setJavaScriptEnabled(true);cfg.setDomStorageEnabled(true);cfg.setAllowFileAccess(false);cfg.setAllowContentAccess(false);
   cfg.setMediaPlaybackRequiresUserGesture(false);cfg.setUseWideViewPort(true);cfg.setLoadWithOverviewMode(true);cfg.setBuiltInZoomControls(true);cfg.setDisplayZoomControls(false);
@@ -439,6 +464,14 @@ public class Main extends Activity {
   Runnable show=()->{if(player==web&&splash.getParent()!=null)splash.animate().alpha(0).setDuration(200).withEndAction(()->{if(web==player)stage.removeView(splash);}).start();};
   ui.postDelayed(show,12000);
   player.setWebViewClient(new WebViewClient(){
+   @Override public void onPageStarted(WebView v,String current,Bitmap icon){
+    if(v!=web)return;
+    stopSignals();lastProbe=0;announcePage(v,current);
+   }
+   @Override public void doUpdateVisitedHistory(WebView v,String current,boolean reload){
+    if(v!=web)return;
+    announcePage(v,current);wakePlayer();
+   }
    @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest req){
     Uri u=req.getUrl();if(!req.isForMainFrame())return !Arrays.asList("https","about","blob","data").contains(u.getScheme());
     if(valid(u,key)){
@@ -456,12 +489,15 @@ public class Main extends Activity {
     return null;
    }
    @Override public void onPageCommitVisible(WebView v,String current){
+    if(v==web&&signalPort==null)installSignals(v,current);
     if(v==web)ui.postDelayed(show,Math.max(0,650-SystemClock.elapsedRealtime()+start));
    }
    @Override public void onPageFinished(WebView v,String current){
     if(v!=web)return;
     if(!valid(Uri.parse(current),key)){v.stopLoading();toast("No se pudo abrir el enlace externo");return;}
     ui.postDelayed(show,Math.max(0,650-SystemClock.elapsedRealtime()+start));
+    if(signalPort==null)installSignals(v,current);
+    announcePage(v,current);wakePlayer();
     if(prefs.getBoolean("tablet",true))v.evaluateJavascript("(()=>{let m=document.querySelector('meta[name=viewport]');if(!m){m=document.createElement('meta');m.name='viewport';document.head.append(m)}m.content='width=820,user-scalable=yes,maximum-scale=5'})()",null);
     if(block&&key.equals("pelisjuanita"))v.evaluateJavascript("(()=>{const clean=()=>{for(let el of document.querySelectorAll('dialog,[role=dialog],aside,div')){if(!/DataGuard VPN Master/i.test(el.textContent)||el.textContent.length>390)continue;if(['fixed','absolute'].includes(getComputedStyle(el).position))el.style.display='none'}};clean();setTimeout(clean,1500);setTimeout(clean,4500)})()",null);
    }
@@ -486,14 +522,80 @@ public class Main extends Activity {
   });
   player.loadUrl(url);
  }
- String outgoing="",lastLocal="";
+ // Page code can only request a local resample. It cannot send a URL, code,
+ // position or arbitrary action through this channel.
+ WebMessagePort signalPort;
+ String canonicalAddress="",canonicalPath="";
+ long lastSignal,lastProbe,oneWay;
+ boolean again;
+ void stopSignals(){
+  if(signalPort!=null){signalPort.close();signalPort=null;}
+  canonicalAddress="";canonicalPath="";again=false;
+ }
+ static final String SIGNALS="(()=>{if(window.__zpHooks)return;window.__zpHooks=true;let port,last=0;const wake=()=>{if(!port||performance.now()-last<16)return;last=performance.now();port.postMessage('sample')};window.addEventListener('message',e=>{if(e.data==='zyrax-watch'&&e.ports.length===1){port=e.ports[0];wake()}});for(const name of ['playing','pause','seeked','ended','loadedmetadata','durationchange'])document.addEventListener(name,wake,true);for(const name of ['popstate','hashchange','pageshow'])window.addEventListener(name,wake);if(window.navigation)navigation.addEventListener('currententrychange',wake)})()";
+ static final String CANONICAL="(()=>{for(const el of document.querySelectorAll('link[rel=canonical],meta[property=\"og:url\"],meta[name=\"twitter:url\"]')){try{const u=new URL(el.href||el.content,location.href);if(u.origin===location.origin&&u.href!==location.href)return u.href}catch(e){}}return null})()";
+ void installSignals(WebView v,String address){
+  if(v!=web||address==null||!valid(Uri.parse(address),app)||privatePage(address))return;
+  stopSignals();
+  v.evaluateJavascript(SIGNALS,ignored->{
+   if(v!=web||!address.equals(v.getUrl())||signalPort!=null)return;
+   WebMessagePort[] ports=v.createWebMessageChannel();signalPort=ports[0];
+   signalPort.setWebMessageCallback(new WebMessagePort.WebMessageCallback(){
+    @Override public void onMessage(WebMessagePort port,WebMessage message){
+     if(port!=signalPort||v!=web||!"sample".equals(message.getData())||now()-lastSignal<25)return;
+     lastSignal=now();wakePlayer();
+    }
+   });
+   v.postWebMessage(new WebMessage("zyrax-watch",new WebMessagePort[]{ports[1]}),Uri.parse("https://"+Uri.parse(address).getHost()));
+  });
+ }
+ final Runnable urgent=()->sample(false);
+ void wakePlayer(){
+  if(loading){again=true;return;}
+  ui.removeCallbacks(urgent);ui.post(urgent);
+ }
+ void probeCanonical(WebView w,String address){
+  if(!app.equals("pelisjuanita")||now()-lastProbe<1100)return;
+  lastProbe=now();
+  w.evaluateJavascript(CANONICAL,raw->{
+   if(web!=w||!address.equals(w.getUrl())||raw==null)return;
+   try{
+    Object result=new JSONTokener(raw).nextValue();
+    String p=result instanceof String?Watch.route(app,(String)result):null;
+    if(!Objects.equals(p,canonicalPath)||!address.equals(canonicalAddress)){
+     canonicalAddress=address;canonicalPath=p;wakePlayer();
+    }
+   }catch(JSONException ignored){}
+  });
+ }
+ String pagePath(String address){
+  String path=Watch.route(app,address);
+  if(path==null&&address!=null&&address.equals(canonicalAddress)&&!TextUtils.isEmpty(canonicalPath))return canonicalPath;
+  return path;
+ }
+ void announcePage(WebView v,String address){
+  if(web!=v||wire==null||!wire.joined||!resumed||!host()||solo||activity==null||address==null||
+      !valid(Uri.parse(address),app)||privatePage(address)||!sharedKey.startsWith(app+":"))return;
+  String path=pagePath(address);
+  if(path==null){
+   Uri u=Uri.parse(address);
+   if(!app.equals("pelisjuanita")||!"/movies/".equals(u.getPath())||u.getQuery()!=null||u.getFragment()!=null||sharedKey.endsWith(":"))return;
+   path="";
+  }
+  String key=app+":"+path;
+  if((key.equals(sharedKey)&&outgoing.isEmpty())||(key.equals(outgoing)&&now()-sentAt<900))return;
+  if(!outgoing.isEmpty()&&!outgoing.startsWith(app+":")&&now()-sentAt<1800)return;
+  if(!wire.select(app,path,0,false,false)){caption.setText("Ruta no admitida");return;}
+  outgoing=key;sentAt=now();noVideoSince=now();lastReport=0;apply=false;
+ }
+ String outgoing="";
  long sentAt,noVideoSince,lastReport;
  boolean playing,apply,loading;
  JSONObject queued;
- final Runnable commitActivity=()->sync(queued);
+ final Runnable commitActivity=()->{sync(queued);wakePlayer();};
  long now(){return SystemClock.elapsedRealtime();}
  void resetWatch(){
-  outgoing="";lastLocal="";lastReport=0;apply=false;loading=false;queued=null;ui.removeCallbacks(commitActivity);
+  outgoing="";lastReport=0;apply=false;loading=false;queued=null;ui.removeCallbacks(commitActivity);
  }
  void follow(){
   if(activity==null){refreshRoom();toast("Esperando la selección del líder");return;}
@@ -502,14 +604,14 @@ public class Main extends Activity {
  void publish(){
   if(web==null){if(host())catalog();else follow();return;}
   if(!host()){follow();return;}
-  lastLocal="";lastReport=0;outgoing="";sample(true);
+  lastReport=0;outgoing="";sample(true);
  }
  double clock(){
   return activity==null?0:activity.optDouble("position",0)+(activity.optBoolean("playing")?(now()-received)/1000.0:0);
  }
  void sync(JSONObject next){
   if(next==null){
-   if(!outgoing.isEmpty()&&now()-sentAt<3500)return;
+   if(!outgoing.isEmpty()&&now()-sentAt<1800)return;
    activity=null;sharedKey="";resetWatch();solo=false;
    if(web!=null){destroyPlayer();emptyStage();}caption.setText("En sala");return;
   }
@@ -517,13 +619,13 @@ public class Main extends Activity {
   String k=route[0],path=route[1],url=Watch.url(k,path);
   if(url==null)return;
   String key=k+":"+path;
-  if(host()&&!outgoing.isEmpty()&&!key.equals(outgoing)&&now()-sentAt<3500)return;
+  if(host()&&!outgoing.isEmpty()&&!key.equals(outgoing)&&now()-sentAt<1800)return;
   boolean sent=key.equals(outgoing),changed=!key.equals(sharedKey);
-  if(sent||now()-sentAt>=3500)outgoing="";
-  activity=next;received=now();
+  if(sent||now()-sentAt>=1800)outgoing="";
+  activity=next;received=now()-oneWay;
   if(solo&&web==null){caption.setText("Unirme");return;}
   if(changed||web==null){
-   if(web==null||!app.equals(k)||((!sent||path.isEmpty())&&!path.equals(Watch.route(k,web.getUrl())))){
+   if(web==null||!app.equals(k)||(!sent&&!path.equals(pagePath(web.getUrl())))){
     if(web!=null&&app.equals(k)&&!path.isEmpty()&&privatePage(web.getUrl())){
      caption.setText("Unirme");return;
     }
@@ -531,7 +633,7 @@ public class Main extends Activity {
      target=url;web.loadUrl(url);noVideoSince=now();
     }else launch(k,url,false);
    }
-   sharedKey=key;lastLocal=path;caption.setText(host()?"Tú controlas":"Siguiendo");
+   sharedKey=key;caption.setText(host()?"Tú controlas":"Siguiendo");
    apply=!sent;
   }
  }
@@ -547,14 +649,14 @@ public class Main extends Activity {
   w.evaluateJavascript(VIDEO+"if(!v)return false;if(v.paused)v.play().catch(()=>{});else v.pause();return true})()",r->{
    if(web!=w)return;
    if(!"true".equals(r))toast("Este reproductor no permite control directo");
-   else ui.postDelayed(()->{if(web==w)sample(true);},120);
+   else wakePlayer();
   });
  }
  // Choose the most visible video, including accessible same-origin frames.
  static final String VIDEO="(()=>{let v=null,best=0;function scan(doc){for(const x of doc.querySelectorAll('video')){let r=x.getBoundingClientRect(),a=Math.max(0,Math.min(r.right,doc.documentElement.clientWidth)-Math.max(0,r.left))*Math.max(0,Math.min(r.bottom,doc.documentElement.clientHeight)-Math.max(0,r.top));if(a>best&&x.readyState>0&&doc.defaultView.getComputedStyle(x).visibility!='hidden'){v=x;best=a}}for(const f of doc.querySelectorAll('iframe'))try{if(f.contentDocument)scan(f.contentDocument)}catch(e){}}scan(document);if(document.querySelector('.ad-showing'))v=null;";
  final Runnable ticker=new Runnable(){public void run(){
   if(wire==null)return;
-  ui.postDelayed(this,400);
+  ui.postDelayed(this,resumed&&web!=null?240:500);
   sample(false);
  }};
  void sample(boolean force){
@@ -562,13 +664,11 @@ public class Main extends Activity {
   WebView w=web;
   String address=w.getUrl();
   if(address==null||!valid(Uri.parse(address),app)||privatePage(address)){caption.setText("Acceso privado");return;}
-  String path=Watch.route(app,address);
+  String path=pagePath(address);
+  if(Watch.route(app,address)==null)probeCanonical(w,address);
   boolean leader=host();
-  if(leader&&path!=null&&!sharedKey.equals(app+":"+path)&&!path.equals(lastLocal)){
-   if(!outgoing.isEmpty()&&now()-sentAt<3500)return;
-   if(!wire.select(app,path,0,false,false)){caption.setText("Ruta no admitida");return;}
-   outgoing=app+":"+path;sentAt=now();lastLocal=path;noVideoSince=now();lastReport=0;apply=false;
-   return;
+  if(leader&&path!=null&&!sharedKey.equals(app+":"+path)){
+   announcePage(w,address);return;
   }
   if(leader&&path==null&&!sharedKey.endsWith(":")&&activity.optBoolean("playing")&&now()-lastReport>2000&&outgoing.isEmpty()){
    // Freeze the last shared title when the leader returns to the catalogue.
@@ -583,17 +683,18 @@ public class Main extends Activity {
    caption.setText("Unirme");return;
   }
   if(!leader&&!sharedKey.endsWith(":")&&path==null){
-   caption.setText("Unirme");return;
+   if(now()-noVideoSince>3000)caption.setText("Unirme");return;
   }
-  if(!outgoing.isEmpty()&&now()-sentAt<3500)return;
+  if(!outgoing.isEmpty()&&now()-sentAt<1800)return;
   String expected=sharedKey;
   loading=true;
   w.evaluateJavascript(VIDEO+"return v?[v.currentTime,!v.paused&&!v.ended,Number.isFinite(v.duration),v.readyState]:null})()",raw->{
-   loading=false;
+   if(web!=w)return;
+   loading=false;if(again){again=false;wakePlayer();}
    if(web!=w||wire==null||!wire.joined||!resumed||!expected.equals(sharedKey)||!address.equals(w.getUrl()))return;
    if(raw==null||"null".equals(raw)){
     play.setText("▶ Ⅱ");getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-    if(now()-noVideoSince>4500)caption.setText(path==null?"En portada":"Sin control");
+    if(now()-noVideoSince>4500)caption.setText(path==null?(sharedKey.endsWith(":")?"Sin vídeo":"Ruta no detectada"):"Solo página");
     if(force)toast("No hay un vídeo accesible en esta página");return;
    }
    try{
@@ -603,7 +704,7 @@ public class Main extends Activity {
     if(path==null||!sharedKey.equals(app+":"+path)){caption.setText("Solo local");return;}
     boolean run=activity.optBoolean("playing");double pos=clock(),delta=Math.abs(here-pos);
     caption.setText(leader?"Tú controlas":seek?"Siguiendo":"En vivo");
-    boolean adjust=seek&&delta>(run?0.7:0.15);
+    boolean adjust=seek&&delta>(run?0.42:0.10);
     if(!leader||apply){
      apply=false;
      if((adjust)||run!=playing){
@@ -611,9 +712,9 @@ public class Main extends Activity {
       w.evaluateJavascript(script,null);
       if(run&&!playing)caption.setText("Toca el vídeo");
      }
-    }else if(force||((run!=playing||(adjust))&&now()-lastReport>450)){
+    }else if(force||((run!=playing||(adjust))&&now()-lastReport>65)){
      lastReport=now();
-     if(!wire.select(app,path,here,playing,false))caption.setText("Reconectando");
+     if(!wire.updateTime(app,path,here,playing))caption.setText("Reconectando");
     }
    }catch(JSONException e){caption.setText("Sin control");}
   });

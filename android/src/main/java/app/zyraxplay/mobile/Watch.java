@@ -33,6 +33,40 @@ final class Watch {
   "/(watch/)?(movie|show|episode|video|tv)(/[a-zA-Z0-9._-]+)+/?",
   "/(details|embed)/[a-zA-Z0-9._-]+(/[a-zA-Z0-9._-]+)*"
  };
+ // Pelis Juanita uses both nested PHP pages and pretty links. Keep only
+ // selectors that identify a public film, show or episode.
+ static String juanita(String p,String q,String hash){
+  if(p.isEmpty())p="/";
+  if(p.contains("..")||p.contains("//")||p.contains("/./")||p.length()>190||
+      p.matches("(?i).*/(admin|api|auth|login|logout|signup|register|registro|perfil|account|cuenta|oauth|password|reset|verify|payment|billing|checkout|token|session|usuario|delete|remove|borrar|eliminar|editar|favoritos|download|descargar)([./_-].*)?"))return null;
+  if(hash!=null&&hash.matches("!/?[a-zA-Z0-9._/-]+|/?[a-zA-Z0-9._/-]+")&&p.matches("/(|movies/|series/|index[.]php|inicio[.]php)")){
+   String inner=hash.replaceFirst("^!/?|^/","");
+   if(inner.matches("(movies?|series?|watch|ver|peliculas?|episodios?|play)/[a-zA-Z0-9_-]+(/[a-zA-Z0-9_-]+)*"))return p+"#"+hash;
+  }
+  if(q!=null&&p.matches("/(inicio|index)[.]php")){
+   for(String part:q.split("&"))if(part.startsWith("redirect=")){
+    try{
+     String relative=java.net.URLDecoder.decode(part.substring(9),"UTF-8");
+     if(!relative.startsWith("/")||relative.startsWith("//"))return null;
+     URI dest=URI.create(relative);
+     if(dest.getRawPath().matches("/(inicio|index)[.]php"))return null;
+     return juanita(dest.getRawPath(),dest.getRawQuery(),null);
+    }catch(Exception e){return null;}
+   }
+  }
+  String content="(?:movies?|series?|shows?|ver|watch|videos?|play|player|peliculas?|episodios?|episodes?|tv|temporadas?|capitulos?|detalles?|details?|reproductor|ficha|film|contenido|single|peli|cine|anime)";
+  boolean tree=p.matches("(?i)/(?:[a-z]{2}/)?"+content+"(?:/[a-zA-Z0-9._-]+)*/?");
+  boolean script=p.matches("(?i)/(?:[a-z]{2}/)?(?:movies/|series/)?(?:index|inicio|"+content+")[.]php");
+  if(!(tree||script||p.equals("/")||p.matches("/[0-9]{4}/[0-9]{2}/[A-Za-z0-9_-]+[.]html")))return null;
+  StringJoiner fields=new StringJoiner("&");
+  if(q!=null)for(String arg:q.split("&")){
+   if(arg.matches("(?i)(?:id|movie_?id|id_?movie|id_?pelicula|pelicula_?id|serie_?id|series_?id|id_?serie|tv_?id|tmdb_?id|tmdb|imdb|post_?id|video_?id|temporada|episodio|capitulo|episode|episode_?id|season|s|e|ep|p|v|t|year|server|servidor|opcion|option|audio|lang|idioma|tipo|type|movie|serie|pelicula|slug|title|titulo|ver|video|play|watch)=[a-zA-Z0-9_-]{1,100}"))
+    fields.add(arg);
+  }
+  if(fields.length()>0&&p.length()+fields.length()<190)return p+"?"+fields;
+  if(script||p.equals("/")||p.matches("(?i)/(?:[a-z]{2}/)?"+content+"/?")||p.endsWith(".php"))return null;
+  return p;
+ }
  static String route(String key,String url){
   try{
    URI u=URI.create(url),home=URI.create(sites.get(key));
@@ -40,6 +74,7 @@ final class Watch {
    if(!"https".equals(u.getScheme())||h==null||u.getUserInfo()!=null||u.getPort()!=-1||
       !(h.equals(domain)||h.endsWith("."+domain)))return null;
    String p=u.getRawPath(),q=u.getRawQuery();
+   if(key.equals("pelisjuanita"))return juanita(p,q,u.getRawFragment());
    if(key.equals("youtube")){
     if(p.matches("/(shorts|live|embed)/[a-zA-Z0-9_-]{11}"))p="/watch?v="+p.substring(p.lastIndexOf('/')+1);
     else if(p.equals("/watch")&&q!=null)for(String arg:q.split("&"))if(arg.startsWith("v=")){p+="?"+arg;break;}
@@ -48,7 +83,7 @@ final class Watch {
    if(p.contains("..")||p.contains("/./")||p.length()>190||p.matches("(?i).*/(login|logout|signup|account|oauth|payment|password|profile|checkout|auth|billing|verify)(/.*)?"))return null;
    int i=Arrays.asList(ids).indexOf(key);
    if(i>=0&&p.matches(rules[i]))return p;
-   if((key.equals("peelink")||key.equals("pelisjuanita"))&&p.matches("/(play|movie|serie|ver|watch|video|pelicula|reproductor|episode|detail)[.]php")&&q!=null){
+   if(key.equals("peelink")&&p.matches("/(play|movie|serie|ver|watch|video|pelicula|reproductor|episode|detail)[.]php")&&q!=null){
     StringJoiner allowed=new StringJoiner("&");
     for(String arg:q.split("&"))if(arg.matches("(id|movie_id|serie_id|episode|season|temporada|episodio|v)=[0-9]{1,15}"))allowed.add(arg);
     if(allowed.length()>0&&allowed.length()<100)return p+"?"+allowed;

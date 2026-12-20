@@ -51,6 +51,23 @@ public class Check {
     }
     System.out.println("PASS "+key+" nativeWatch="+a.nativeWatch);
    }
+   String pj="https://pelisjuanita.com";
+   for(String path:new String[]{"/movies/ver.php?id=485&lang=es","/movies/?id=5001","/movies/series/test-3?season=1&episode=9","/movies/#/ver/123","/pelicula/persiguiendo-a-michael","/movies/movie.php?movie_id=431","/movies/123?server=3"}){
+    assert path.equals(Watch.route("pelisjuanita",pj+path)):path;
+    assert Watch.url("pelisjuanita",path).equals(pj+path):path;
+    assert a.select("pelisjuanita",path,0,false,false);
+    receive(bb,"pelisjuanita",path,false,0);
+    assert a.updateTime("pelisjuanita",path,15,true);
+    receive(bb,"pelisjuanita",path,true,15);
+    assert a.updateTime("pelisjuanita",path,15.2,false);
+    receive(bb,"pelisjuanita",path,false,15.2);
+   }
+   assert "/movies/?id=123".equals(Watch.route("pelisjuanita",pj+"/inicio.php?redirect=%2Fmovies%2F%3Fid%3D123%26token%3Dprivate"));
+   assert "/movies/ver.php?id=8".equals(Watch.route("pelisjuanita",pj+"/movies/ver.php?id=8&email=a@b&session=pass"));
+   for(String bad:new String[]{"/movies/login.php?id=1","/movies/../admin","/movies/?token=private","/inicio.php?redirect=https://evil.com/","/movies/#/login/77","/movies/","/movies/perfil/88","/movies/?email=private"}){
+    assert Watch.route("pelisjuanita",pj+bad)==null:bad;
+   }
+   System.out.println("PASS Juanita route, event, position and privacy tests");
   }finally{a.close(true);b.close(true);RoomWire.http.dispatcher().executorService().shutdownNow();RoomWire.http.connectionPool().evictAll();}
  }
  static JSONObject receive(BlockingQueue<JSONObject> q,String key,String path,boolean playing,double time)throws Exception{

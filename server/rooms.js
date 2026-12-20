@@ -584,7 +584,7 @@ class Room {
         const {service,path,playing,position}=payload
         if (!["netflix","youtube","twitch","peelink","freedrama","pelisjuanita","prime","disney","vimeo","plex","archive"].includes(service) ||
             typeof path !== "string" || path.length>190 ||
-            (path && (!/^\/[A-Za-z0-9._/-]+(?:\?[A-Za-z0-9_]+=[A-Za-z0-9_-]+(?:&[a-z_]+=[0-9]+)*)?$/.test(path) ||
+            (path && (!/^\/[A-Za-z0-9._/-]+(?:\?[A-Za-z0-9_]+=[A-Za-z0-9_-]+(?:&[a-zA-Z0-9_]+=[a-zA-Z0-9_-]+)*|#!?[A-Za-z0-9_/-]+)?$/.test(path) ||
             path.includes("..") || path.includes("//") || /\/(login|logout|account|oauth|password|signup|auth|profile|checkout)(?:[/?]|$)/i.test(path))) ||
             typeof playing !== "boolean" || !Number.isFinite(position) || position<0 || position>604800)
           return this.deny(viewer.socket,"No se puede compartir esta página.")

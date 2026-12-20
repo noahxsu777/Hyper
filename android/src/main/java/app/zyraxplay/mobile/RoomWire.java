@@ -54,6 +54,11 @@ final class RoomWire {
   listener.event(data("type",c==4001?"replaced":"disconnected"));
  }
  volatile boolean nativeWatch;
+ synchronized boolean updateTime(String key,String path,double time,boolean playing){
+  if(nativeWatch)return select(key,path,time,playing,false);
+  if(!Double.isFinite(time)||time<0||Watch.url(key,path)==null)return false;
+  return send("type","app","action","sync","position",time,"playing",playing);
+ }
  synchronized boolean select(String key,String path,double time,boolean playing,boolean open){
   if(Watch.url(key,path)==null||!Double.isFinite(time)||time<0)return false;
   if(nativeWatch)return send("type","app","action","webview","service",key,"path",path,"position",time,"playing",playing);
