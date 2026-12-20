@@ -16,6 +16,7 @@ function parseLink(link) {
   const url = new URL(String(link).trim())
   const code = url.pathname.replace(/[^A-Za-z0-9]/g, "").toUpperCase().slice(0, 6)
   if (code.length !== 6) throw new Error("El enlace no lleva el código de la sala.")
+  if (url.hostname === "hyper-umber-sigma.vercel.app") return { ws: "wss://hyper-gt9mvq.fly.dev/ws", code }
   return { ws: `${url.protocol === "https:" ? "wss" : "ws"}://${url.host}/ws`, code }
 }
 

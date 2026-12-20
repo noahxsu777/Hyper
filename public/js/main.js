@@ -1,5 +1,5 @@
 /**
- * Watch Party.
+ * ZyraxPlay.
  *
  * Everyone in the room looks at the same Chromium — a virtual computer running
  * on Hyperbeam, streamed here over WebRTC — while presence and chat travel over
@@ -105,6 +105,7 @@ initApps({
 /** An app owns the screen, or gives it back to the idle overlay. */
 function renderActivityView() {
   renderActivity(room.activity)
+  renderTopbar()
   // The controls bar swaps shape with the screen's owner (browser vs app).
   renderControls()
   if (room.activity) {
@@ -164,7 +165,7 @@ function sheet(build, { dismissable = true } = {}) {
    -------------------------------------------------------------------------- */
 
 function renderTopbar() {
-  const live = room.status !== "connected" ? "connecting" : room.hb ? "true" : room.starting ? "connecting" : "false"
+  const live = room.status !== "connected" ? "connecting" : room.starting ? "connecting" : "true"
   const statusText = room.status === "reconnecting" ? "Reconectando…" : room.hb
     ? "En vivo"
     : room.status === "connected" ? "En línea" : "Conectando…"
@@ -183,7 +184,14 @@ function renderTopbar() {
 
   fill(
     els.topbar,
-    h("div.topbar__mark", { html: icon("play", { size: 17 }) }),
+    h("button.room-back", {
+      "aria-label": "Volver al inicio", html: icon("chevron-left", {size: 21}),
+      onClick: () => sheet(close => [
+        h("h2.sheet__title", { text: "¿Salir de la sala?" }),
+        h("button.btn", { text: "Salir", onClick: () => { room.socket.close(); location.replace("/") } }),
+        h("button.btn", { text: "Cancelar", dataset: { tone: "quiet" }, onClick: close })
+      ])
+    }),
     h(
       "div.topbar__titles",
       null,
@@ -217,7 +225,7 @@ function renderTopbar() {
       html: `${icon("share", { size: 16 })}<span>Invitar</span>`,
       onClick: invite,
     }),
-    h("button.icon-btn", {
+    h("button.icon-btn.header-settings", {
       type: "button",
       "aria-label": "Ajustes de la sala",
       html: icon("gear", { size: 19 }),
@@ -240,7 +248,7 @@ function invite() {
       text: "Compartir invitación",
       onClick: async () => {
         try {
-          await navigator.share({ title: "Watch Party", text: "Entra a mi sala " + room.code, url })
+          await navigator.share({ title: "ZyraxPlay", text: "Entra a mi sala " + room.code, url })
           close()
         } catch (error) {
           if (error.name !== "AbortError") toast({ title: "Puedes copiar el enlace" })
@@ -303,65 +311,50 @@ function servicesGrid() {
   )
 }
 
+function pickChannel() {
+  sheet(close => {
+    const input = h("input.field", { placeholder: "Canal o enlace de Twitch", "aria-label": "Canal de Twitch", autocapitalize: "off" })
+    function play() {
+      const channel = input.value.trim()
+      if (!channel) return input.focus()
+      room.socket.app({ action: "channel", channel })
+      close()
+    }
+    input.onkeydown = e => { if (e.key === "Enter") play() }
+    return [h("h2.sheet__title", { text: "Twitch" }), input,
+      h("button.btn", { text: "Ver canal", onClick: play }),
+      h("button.btn", { text: "Cancelar", dataset: { tone: "quiet" }, onClick: close })]
+  })
+}
+
 function showIdle(note) {
-  // An app has the screen: the idle overlay must not paint over the game.
   if (room.activity) {
     els.overlay.hidden = true
     return
   }
-  const configured = room.config?.configured
-
-  // A guest has nothing to press here: the room's owner decides what goes on.
-  if (!canModerate()) {
-    const ownerName = room.viewers.find((viewer) => viewer.id === room.ownerId)?.name
-    showOverlay([
-      h("h1.overlay__title", { text: "Esperando a que empiece" }),
-      h("p.overlay__note", {
-        text: note
-          ? note
-          : ownerName
-            ? `${ownerName} lleva la sala. En cuanto ponga algo, lo verás aquí.`
-            : "En cuanto alguien ponga algo, lo verás aquí.",
-      }),
-      h("div.spinner"),
-    ])
-    return
-  }
-
+  const owner = room.viewers.find(v => v.id === room.ownerId)?.name
+  const connected = room.status === "connected"
+  const host = canModerate() && connected
+  const launch = (app) => room.socket.app({ action: "open", app })
   showOverlay([
-    h("h1.overlay__title", { text: "¿Qué vemos hoy?" }),
-    h("p.overlay__note", {
-      text:
-        note ??
-        "Elige una app o abre el navegador para ver juntos.",
-    }),
-    h("button.overlay__cta", {
-      type: "button",
-      disabled: !configured,
-      html: `${icon("power", { size: 21 })}<span>Abrir navegador</span>`,
-      onClick: () => start(),
-    }),
-    // The other road: synced YouTube, Twitch, cues and games. No Hyperbeam
-    // minutes involved, so it works even when the key above is missing.
-    h("button.overlay__apps", {
-      type: "button",
-      html: `${icon("apps", { size: 19 })}<span>Videos y juegos</span>`,
-      onClick: openAppsGallery,
-    }),
-    // `text`, not `html`: the message can carry an upstream API response, and
-    // that is not ours to trust as markup.
-    !configured
-      ? h("p.overlay__note", {
-          text: "El navegador está desactivado. Puedes usar las apps de la sala.",
-        })
-      : null,
-    configured && canModerate() ? servicesGrid() : null,
-    configured
-      ? h("p.overlay__note", {
-          style: { fontSize: "12.5px" },
-          text: "Netflix, Prime Video y Disney+ usan DRM y puede que no reproduzcan en un navegador virtual. YouTube, Twitch, Vimeo y Archive.org funcionan.",
-        })
-      : null,
+    h("div.cinema",
+      null,
+      h("div.cinema__stars"),
+      h("div.cinema__moon"),
+      h("div.cinema__ridge"),
+      h("div.cinema__copy", null,
+        h("div.cinema__label", null, h("img", {src:"/zyraxplay-192.png",alt:"",width:24,height:24}), "ZYRAXPLAY"),
+        h("h1", { text: !connected ? "Conectando…" : host ? "¿Qué vemos hoy?" : "Sala de espera" }),
+        host ? h("div.cinema__actions", null,
+          h("button", { onClick: () => launch("youtube"), html: icon("play",{size:16}) + " YouTube" }),
+          h("button", { onClick: () => launch("twitch"), html: icon("cellular",{size:16}) + " Twitch" }),
+          room.config?.configured && h("button", {
+            "aria-label":"Abrir navegador", onClick: () => start(), html: icon("globe",{size:17}) + " Navegar",
+          }))
+        : h("p", { text: connected ? (owner || "El anfitrión") + " elegirá el video." : "Sincronizando la sala" }),
+        note && h("small", {text:note})
+      )
+    ),
   ])
 }
 
@@ -369,15 +362,16 @@ function showLoading(text) {
   showOverlay([h("div.spinner"), h("p.overlay__note", { text })])
 }
 
-function showError(error) {
+function showError(error, startUrl) {
   showOverlay([
     h("h1.overlay__title", { text: "No se pudo abrir" }),
     h("p.overlay__note", { text: error.message }),
     h("button.overlay__cta", {
       type: "button",
       html: `${icon("reload", { size: 21 })}<span>Reintentar</span>`,
-      onClick: () => start(),
+      onClick: () => start(startUrl),
     }),
+    h("button.resume", { text:"Volver a la sala", onClick: () => showIdle() }),
   ])
 }
 
@@ -566,10 +560,30 @@ function renderControls() {
   // With an app on the screen, the browser-only controls are dead weight —
   // CSS hides them and hands the row back to the picture. And when anything
   // is actually showing, the phone gives the screen more height.
+  const media = ["youtube", "twitch"].includes(room.activity?.kind)
+  els.app.dataset.media = media ? room.activity.kind : ""
+  els.app.dataset.moderator = String(canModerate())
   els.controls.dataset.driver = String(live)
   els.controls.dataset.app = String(Boolean(room.activity))
   els.app.dataset.live = String(Boolean(room.hb || room.activity || room.starting))
 
+  if (media) {
+    const twitch = room.activity.kind === "twitch"
+    const name = twitch ? room.activity.channel || "Elegir canal" : "YouTube"
+    const open = () => twitch ? pickChannel() : appHost.querySelector(".appview__foot .btn")?.click()
+    const mod = canModerate()
+    fill(els.controls,
+      h("button.now-playing", { disabled: !mod, onClick: open },
+        h("span.source-mark", { html: icon(twitch ? "cellular" : "play", {size:14}) }),
+        h("span.source-name", {text: twitch && !mod && !room.activity.channel ? "Twitch" : name}),
+        mod && h("span", { html: icon("chevron-down", {size:14}) })),
+      !twitch && ctrl("speaker", "Volumen", toggleVolume, {needsBrowser:false}),
+      ctrl("screen", "Modo cine", toggleTheatre, {needsBrowser:false, dataset:{on:String(state.theatre)}}),
+      ctrl("expand", "Pantalla completa", toggleFullscreen, {needsBrowser:false}),
+      mod && ctrl("x", "Cerrar la app", () => room.socket.app({action:"close"}), {needsBrowser:false}),
+    )
+    return
+  }
   fill(
     els.controls,
     h(
@@ -647,48 +661,61 @@ function toggleTheatre() {
   setTimeout(fitToScreen, 260)
 }
 
+const floatButton = (glyph, label, onClick) => h("button", {
+  type:"button", "aria-label":label, title:label, html:icon(glyph,{size:19}), onClick
+})
+let controlsTimer
+function floatingControls(open) {
+  clearTimeout(controlsTimer)
+  els.app.dataset.tools = String(open)
+  moreButton.setAttribute("aria-expanded", String(open))
+  if (open) controlsTimer = setTimeout(() => {
+    if (!els.controls.matches(":focus-within")) floatingControls(false)
+  }, 5000)
+}
+function displayChat(visible) {
+  els.app.dataset.overlayChat = String(visible)
+  chatButton.setAttribute("aria-pressed",String(visible))
+  if (visible) {
+    room.tab = "chat"
+    renderPanel()
+    panelBody.scrollTop = panelBody.scrollHeight
+  } else composerField.blur()
+}
+const chatButton = floatButton("message", "Chat flotante", () => {
+  const visible = els.app.dataset.overlayChat !== "true"
+  set({ overlayChat:visible })
+  displayChat(visible)
+})
+const moreButton = floatButton("ellipsis","Controles de reproducción",() => floatingControls(els.app.dataset.tools !== "true"))
+const floatMenu = h("div.float-menu", null,
+  chatButton, moreButton, floatButton("gear","Preferencias del chat", () => openSettings()),
+  floatButton("collapse","Salir de pantalla completa", () => toggleFullscreen()))
+els.app.append(floatMenu)
+els.controls.addEventListener("focusout", () => {
+  if (els.app.dataset.tools === "true") floatingControls(true)
+})
 async function toggleFullscreen() {
+  if (document.fullscreenElement) return document.exitFullscreen().catch(() => {})
+  if (els.app.dataset.fullscreen === "true") return applyFullscreenState(false)
   try {
-    if (document.fullscreenElement) await document.exitFullscreen()
-    else await els.app.requestFullscreen()
-  } catch (error) {
-    toast({ title: "Pantalla completa", text: String(error.message ?? error), glyph: "info" })
+    await document.documentElement.requestFullscreen()
+  } catch {
+    // Browsers without the Fullscreen API can still fill the visual viewport.
+    applyFullscreenState(true)
   }
 }
-
-/**
- * "Solo el vídeo": the bar, the chat and the transport controls step out of
- * the way, and the picture claims the whole fullscreen surface. What used to
- * be "pantalla completa" only fullscreened the app shell — the browser then
- * dutifully filled the screen with our chrome around a small video.
- */
-function applyFullscreenState() {
-  const active = document.fullscreenElement === els.app
+function applyFullscreenState(active) {
   els.app.dataset.fullscreen = String(active)
-
-  const orientation = screen.orientation
+  floatingControls(false)
   if (active) {
-    // Most of what plays here is landscape video; a phone held upright would
-    // otherwise fullscreen into a portrait rectangle with the same wasted
-    // space this button exists to remove. Not fatal if it fails or is
-    // unsupported — a vertical video, or a browser without the API, is still
-    // a working fullscreen, just not auto-rotated.
-    orientation?.lock?.("landscape").catch(() => {})
+    displayChat(state.overlayChat !== false)
+    screen.orientation?.lock?.("landscape")?.catch(() => {})
   } else {
-    orientation?.unlock?.()
+    try { screen.orientation?.unlock?.() } catch {}
   }
-  // The resolution Hyperbeam renders at should match the surface it now
-  // fills — the whole device screen, not the inline card.
   setTimeout(fitToScreen, active ? 350 : 200)
 }
-
-const exitFullscreenButton = h("button.screen__exit-fullscreen", {
-  type: "button",
-  "aria-label": "Salir de pantalla completa",
-  html: icon("collapse", { size: 17 }),
-  onClick: () => document.exitFullscreen().catch(() => {}),
-})
-els.screen.append(exitFullscreenButton)
 
 /* --------------------------------------------------------------------------
    Panel: chat and people
@@ -988,12 +1015,21 @@ function renderPanel() {
     ...[
       { id: "chat", label: unread ? `Chat · ${unread}` : "Chat" },
       { id: "people", label: `Gente (${room.viewers.length})` },
+      { id: "apps", label: "Apps" },
+      { id: "settings", label: "Ajustes" },
     ].map((item) =>
       h("button", {
         type: "button",
-        text: item.label,
-        dataset: { active: String(item.id === room.tab) },
+        html: icon(({ chat:"message", people:"users", apps:"apps", settings:"gear" })[item.id], {size:21}) + "<span>" + item.label + "</span>",
+        dataset: { active: String(item.id === room.tab), tab:item.id },
         onClick: () => {
+          if (item.id === "settings") return openSettings()
+          if (item.id === "apps") {
+            if (!canModerate()) return toast({ title: "El anfitrión elige la app" })
+            if (room.hb) return sheet(close => [h("h2.sheet__title",{text:"Abrir en el navegador"}), servicesGrid(),
+              h("button.btn",{text:"Cerrar",onClick:close})])
+            return openAppsGallery()
+          }
           room.tab = item.id
           renderPanel()
         },
@@ -1116,7 +1152,7 @@ function renderPanelBody() {
           h(
             "div.msg__head",
             null,
-            h("span.msg__name", { text: mine ? "Tú" : message.name }),
+            h("span.msg__name", { text: mine ? "Tú" : message.name, style: { color: mine ? "#bc9cff" : colourFor(message.viewerId || message.name) } }),
             h("span.msg__time", {
               text: new Date(message.at).toLocaleTimeString("es-ES", {
                 hour: "2-digit",
@@ -1152,6 +1188,7 @@ function showBlocked(title, text) {
   els.sheets.replaceChildren()
   renderActivity(null)
   stopRoomsPoll()
+  if (els.app.dataset.fullscreen === "true") toggleFullscreen()
   els.app.hidden = true
   fill(
     els.lobby,
@@ -1197,6 +1234,30 @@ function confirmKick(viewer) {
    Hyperbeam
    -------------------------------------------------------------------------- */
 
+async function withRoomPermission(action) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt || !room.token || room.status !== "connected") {
+      showLoading("Sincronizando la sala…")
+      await new Promise((resolve, reject) => {
+        const done = () => { clearTimeout(timeout); resolve() }
+        const timeout = setTimeout(() => {
+          window.removeEventListener("room-synced", done)
+          reject(Error("Sin respuesta de la sala. Comprueba tu conexión."))
+        }, 9500)
+        window.addEventListener("room-synced", done, {once:true})
+        room.socket.sync()
+      })
+    }
+    if (!canModerate() || !room.token) throw Error("Solo el anfitrión o un moderador pueden controlar el navegador.")
+    try { return await action() }
+    catch (err) {
+      if (err.status !== 401) throw err
+      if (attempt === 2) throw Error("El servidor no pudo sincronizar tu permiso. Puedes seguir usando el chat y las apps.")
+      await new Promise(resolve => setTimeout(resolve, 300 * (attempt + 1)))
+    }
+  }
+}
+
 async function start(startUrl) {
   if (room.hb) {
     if (startUrl) navigate(startUrl)
@@ -1211,7 +1272,7 @@ async function start(startUrl) {
   try {
     const [{ default: Hyperbeam }, session] = await Promise.all([
       import("/vendor/hyperbeam.js"),
-      api.startSession(room.code, { startUrl }),
+      withRoomPermission(() => api.startSession(room.code, { startUrl })),
     ])
     if (version !== streamVersion || room.status === "closed") return
     await attach(Hyperbeam, session)
@@ -1220,7 +1281,7 @@ async function start(startUrl) {
     console.error("[party] no se pudo abrir el navegador", error)
     room.starting = false
     renderTopbar()
-    showError(error)
+    showError(error, startUrl)
   }
 }
 
@@ -1449,6 +1510,7 @@ function watchTabs() {
 async function fitToScreen() {
   if (!room.hb) return
   const rect = els.screen.getBoundingClientRect()
+  if (!rect.width || !rect.height || !canModerate()) return
   const ratio = clamp(window.devicePixelRatio || 1, 1, 2)
   let width = Math.round(rect.width * ratio)
   let height = Math.round(rect.height * ratio)
@@ -1499,10 +1561,8 @@ async function openSettings() {
     h("div.sheet__title", { text: "Ajustes de la sala" }),
     h("div.spinner"),
   ])
-  const [config, session] = await Promise.all([
-    api.config().catch(() => null),
-    api.getSession(room.code).catch(() => null),
-  ])
+  const config = room.config
+  const session = room.hb || streamUrl
 
   close()
   if (room.status === "closed") return
@@ -1538,6 +1598,12 @@ async function openSettings() {
     return [
       h("div.sheet__title", { text: "Ajustes de la sala" }),
       h("div.sheet__text", { text: room.modern ? "Historial de la sala · 12 horas" : "Historial en este dispositivo · hasta 12 horas" }),
+      h("label.sheet__toggle.opacity-range", null, "Fondo del chat flotante",
+        h("input", { type:"range", min:"10", max:"95", value:Math.round(100*(state.chatOpacity ?? 0.54)),
+          onInput:e => {
+            set({ chatOpacity:Number(e.target.value)/100 })
+            els.app.style.setProperty("--chat-alpha",String(state.chatOpacity))
+          } })),
       h("label.sheet__toggle", null, "Mostrar avisos de la sala",
         h("input", { type: "checkbox", checked: !state.hideEvents, onChange: e => {
           set({ hideEvents: !e.target.checked })
@@ -1573,8 +1639,9 @@ async function openSettings() {
         },
       }),
       h(
-        "div.sheet__rows",
+        "details.sheet__rows",
         null,
+        h("summary", { text:"Información técnica" }),
         ...rows.map(([label, value]) =>
           h("div.sheet__row", null, h("span", { text: label }), h("span", { text: value })),
         ),
@@ -1612,12 +1679,13 @@ async function openSettings() {
             onClick: async () => {
               dismiss()
               try {
-                room.hb?.destroy()
-              } catch {
-                /* already gone */
+                await withRoomPermission(() => api.endSession(room.code))
+                detachStream()
+              } catch (err) {
+                if (room.hb) els.overlay.hidden = true
+                toast({ title:"No se pudo cerrar", text:err.message })
+                return
               }
-              room.hb = null
-              await api.endSession(room.code).catch(() => {})
               renderTopbar()
               renderControls()
               showIdle()
@@ -1718,7 +1786,7 @@ document.addEventListener("visibilitychange", () => {
 })
 
 window.addEventListener("resize", () => fitToScreen())
-document.addEventListener("fullscreenchange", applyFullscreenState)
+document.addEventListener("fullscreenchange", () => applyFullscreenState(document.fullscreenElement === document.documentElement))
 
 /* --------------------------------------------------------------------------
    The on-screen keyboard
@@ -1773,6 +1841,7 @@ document.addEventListener("pointerdown", (event) => {
 
 window.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return
+  if (!document.fullscreenElement && els.app.dataset.fullscreen === "true") applyFullscreenState(false)
   if (!volumePopover.hidden) closeVolume()
   if (!stickerPicker.hidden) closeStickers()
   if (!gifPicker.hidden) closeGifs()
@@ -1790,6 +1859,9 @@ function handleRoomEvent(event) {
   switch (event.type) {
     case "status":
       room.status = event.status
+      room.token = null
+      setRoomToken(null)
+      if (!room.hb && !room.starting) showIdle()
       renderTopbar()
       if (room.tab === "people") renderPanelBody()
       break
@@ -1832,6 +1904,7 @@ function handleRoomEvent(event) {
       room.role = event.role ?? "guest"
       room.token = event.token
       setRoomToken(event.token)
+      window.dispatchEvent(new Event("room-synced"))
       if (event.audio) room.audio = event.audio
       room.activity = event.activity ?? null
       // The server had forgotten this room and brought it back for us.
@@ -1904,7 +1977,7 @@ function handleRoomEvent(event) {
       if (room.tab === "chat") renderPanelBody()
       else if (event.message.kind !== "system") {
         unread++
-        els.panel.querySelector(".segmented button").textContent = `Chat · ${unread}`
+        els.panel.querySelector(".segmented button span").textContent = `Chat · ${unread}`
       }
       break
 
@@ -1913,6 +1986,7 @@ function handleRoomEvent(event) {
       break
 
     case "activity":
+      if (!event.activity && els.app.dataset.fullscreen === "true") toggleFullscreen()
       room.activity = event.activity
       renderActivityView()
       break
@@ -2154,10 +2228,10 @@ function showLobby({ notice, code = "" } = {}) {
       h(
         "header.landing__hero",
         null,
-        h("div.lobby__mark", { html: icon("play", { size: 26 }) }),
-        h("h1.landing__title", { text: code ? "Sala " + code : "Watch Party" }),
+        h("img.hyper-logo", { src:"/zyraxplay-192.png", alt:"ZyraxPlay", width:64, height:64 }),
+        h("h1.landing__title", { text: code ? "Sala " + code : "ZyraxPlay" }),
         h("p.landing__tagline", {
-          text: "Elige una película, invita a tus amigos y véanla juntos.",
+          text: "Una pantalla para todos.",
         }),
       ),
       h(
@@ -2166,7 +2240,7 @@ function showLobby({ notice, code = "" } = {}) {
         h(
           "section.lobby__card",
           null,
-          h("h2.card__title", { text: code ? "Te invitaron a una sala" : "Tu sala" }),
+          h("h2.card__title", { text: code ? "Te invitaron a una sala" : "Empieza a ver" }),
           h("label.field-label", { text: "Tu nombre", for: "landingName" }),
           nameField,
           !code && createButton,
@@ -2189,7 +2263,7 @@ function showLobby({ notice, code = "" } = {}) {
             roomsCount,
           ),
           h("p.rooms__note", {
-            text: "Únete a una sala pública en curso.",
+            text: "En vivo ahora",
           }),
           roomsList,
         ),
@@ -2228,6 +2302,7 @@ function enterRoom(code) {
   els.lobby.hidden = true
   els.app.hidden = false
   els.app.dataset.theatre = String(Boolean(state.theatre))
+  els.app.style.setProperty("--chat-alpha", String(state.chatOpacity ?? 0.54))
   els.panel.dataset.large = String(Boolean(state.largeText))
   els.stage.append(volumePopover)
   els.controls.hidden = false

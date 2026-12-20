@@ -909,9 +909,24 @@ class Room {
  */
 export function createRoomHub(
   server,
-  { path = "/ws", ownerGraceMs, emptyTtlMs, idleSessionMs, maxRooms = 25, onRoomClosed, onIdleSession } = {},
+  { path = "/ws", routeRooms = async () => null, ownerGraceMs, emptyTtlMs, idleSessionMs, maxRooms = 25, onRoomClosed, onIdleSession } = {},
 ) {
-  const wss = new WebSocketServer({ server, path })
+  const wss = new WebSocketServer({ noServer: true, path })
+  async function upgrade(req, socket, head) {
+    const failed = () => socket.destroy()
+    socket.on("error", failed)
+    try {
+      const target = await routeRooms()
+      if (socket.destroyed) return
+      if (target) {
+        if (req.headers["fly-replay-src"]) return socket.destroy()
+        return socket.end(`HTTP/1.1 307 Temporary Redirect\r\nfly-replay: instance=${target}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`)
+      }
+      socket.off("error", failed)
+      wss.handleUpgrade(req, socket, head, ws => wss.emit("connection", ws, req))
+    } catch { socket.destroy() }
+  }
+  server.on("upgrade", upgrade)
   /** @type {Map<string, Room>} */
   const rooms = new Map()
 
@@ -1162,6 +1177,7 @@ export function createRoomHub(
       clearInterval(heartbeat)
       for (const room of rooms.values()) room.dispose()
       rooms.clear()
+      server.off("upgrade", upgrade)
       wss.close()
     },
   }

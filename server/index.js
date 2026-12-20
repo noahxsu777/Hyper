@@ -1,4 +1,5 @@
 import "dotenv/config"
+import { roomRouter } from "./routing.js"
 
 import express from "express"
 import fs from "node:fs"
@@ -59,6 +60,16 @@ const giphy = new GiphyClient(process.env.GIPHY_API_KEY)
 const youtube = new YouTubeClient({ apiUrl: process.env.YOUTUBE_API_URL || undefined })
 
 const app = express()
+const routeRooms = roomRouter()
+app.use("/api/rooms", async (req, res, next) => {
+  res.set("Cache-Control", "private, no-store")
+  try {
+    const target = await routeRooms()
+    if (!target) return next()
+    if (!req.headers["fly-replay-src"]) return res.set("fly-replay", "instance=" + target).status(307).end()
+  } catch {}
+  res.status(503).json({ error: "Sincronizando servidores. Intenta de nuevo en unos segundos." })
+})
 app.use(express.json())
 app.disable("x-powered-by")
 app.use(express.static(path.join(ROOT, "public"), { extensions: ["html"] }))
@@ -277,6 +288,7 @@ const server = app.listen(PORT, () => {
 })
 
 const hub = createRoomHub(server, {
+  routeRooms,
   ownerGraceMs: Number(process.env.ROOM_OWNER_GRACE_MS) || undefined,
   emptyTtlMs: Number(process.env.ROOM_EMPTY_TTL_MS) || undefined,
   idleSessionMs: Number(process.env.ROOM_IDLE_SESSION_MS) || undefined,

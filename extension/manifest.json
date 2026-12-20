@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Watch Party · Netflix vinculado",
+  "name": "ZyraxPlay · Netflix vinculado",
   "version": "1.0.0",
-  "description": "Sincroniza tu pestaña de Netflix con una sala de Watch Party: play, pausa y posición, cada uno con su propia cuenta.",
+  "description": "Sincroniza tu pestaña de Netflix con una sala de ZyraxPlay: play, pausa y posición, cada uno con su propia cuenta.",
   "permissions": ["storage"],
   "host_permissions": ["*://www.netflix.com/*"],
   "background": { "service_worker": "background.js" },
@@ -21,6 +21,6 @@
   ],
   "action": {
     "default_popup": "popup.html",
-    "default_title": "Watch Party"
+    "default_title": "ZyraxPlay"
   }
 }

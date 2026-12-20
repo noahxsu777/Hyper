@@ -104,7 +104,7 @@ export function openAppsGallery() {
     }
 
     draw()
-    setTimeout(() => search.focus({ preventScroll: true }), 60)
+    if (matchMedia("(pointer: fine)").matches) setTimeout(() => search.focus({ preventScroll: true }), 60)
 
     return [
       h("div.sheet__title", { text: "Apps de la sala" }),
@@ -431,7 +431,7 @@ function youtubeView() {
         receivedAt: Date.now(),
       }
       playerHost.hidden = !synced.videoId
-      if (!synced.videoId) say("Busca un vídeo o pega un enlace para empezar.")
+      if (!synced.videoId) say("Toca YouTube para buscar un video o pegar un enlace.")
       else {
         if (!failed) say(null)
         ensurePlayer(synced.videoId).then(() => {
@@ -484,7 +484,7 @@ function twitchView() {
         fill(frameHost, h("iframe", { src, allowfullscreen: "true", allow: "autoplay; fullscreen" }))
       }
       note.hidden = Boolean(current)
-      note.textContent = current ? "" : "Di qué canal ve la sala."
+      note.textContent = current ? "" : "Toca Elegir canal para empezar."
       fill(
         foot,
         current ? h("span.appview__time", { text: `twitch.tv/${current}` }) : null,
@@ -525,7 +525,7 @@ function netflixView() {
 
   const titleField = h("input.field", {
     type: "text",
-    placeholder: "¿Qué estáis viendo?",
+    placeholder: "¿Qué están viendo?",
     "aria-label": "Título",
     onChange: () => ctx.send({ action: "title", title: titleField.value }),
   })
@@ -559,14 +559,14 @@ function netflixView() {
   const body = h(
     "div.appview__body.appview__body--netflix",
     null,
-    h("div.netflix__mark", { text: "N" }),
+    h("a.netflix__mark", { text: "N", href:"https://www.netflix.com/", target:"_blank", rel:"noopener noreferrer", "aria-label":"Abrir Netflix" }),
     title,
     stateLine,
     linked,
     h(
       "ol.netflix__steps",
       null,
-      h("li", { text: "Abre Netflix en otra pestaña, con tu cuenta." }),
+      h("li", { text: "Toca la N para abrir Netflix con tu cuenta." }),
       h("li", { text: "Vincúlala con la extensión, o pon el mismo título y espera la señal." }),
       h("li", { text: "Play, pausa y posición viajan solos a las pestañas vinculadas." }),
     ),
