@@ -312,7 +312,9 @@ try {
 
 function saveState() {
   try {
-    fs.writeFileSync(STATE_FILE, JSON.stringify(hub.serialize()))
+    const temp = STATE_FILE + ".tmp"
+    fs.writeFileSync(temp, JSON.stringify(hub.serialize()), { mode: 0o600 })
+    fs.renameSync(temp, STATE_FILE)
   } catch (err) {
     console.warn(`[salas] no se pudo guardar el estado: ${err.message}`)
   }

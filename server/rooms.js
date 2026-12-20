@@ -17,7 +17,8 @@ import { WebSocketServer } from "ws"
 import { isGiphyUrl } from "./giphy.js"
 import { GAMES } from "./games.js"
 
-const HISTORY_LIMIT = 120
+const HISTORY_MS = 12 * 60 * 60 * 1000
+const PAGE_SIZE = 100
 const NAME_LIMIT = 24
 const TEXT_LIMIT = 800
 const CODE_LENGTH = 6
@@ -235,10 +236,18 @@ class Room {
     this.broadcast({ type: "presence", ...this.state() })
   }
 
+  pruneHistory(now = Date.now()) {
+    const cutoff = now - HISTORY_MS
+    let expired = 0
+    while (expired < this.history.length && this.history[expired].at <= cutoff) expired++
+    if (expired) this.history.splice(0, expired)
+    return this.history
+  }
+
   system(text) {
     const entry = { id: `s${this.nextId++}`, name: "", text, at: Date.now(), kind: "system" }
+    this.pruneHistory()
     this.history.push(entry)
-    if (this.history.length > HISTORY_LIMIT) this.history.shift()
     this.broadcast({ type: "chat", message: entry })
   }
 
@@ -342,7 +351,10 @@ class Room {
       revived,
       role: this.roleOf(clientId),
       token: viewer.token,
-      history: this.history,
+      protocol: 2,
+      serverTime: Date.now(),
+      history: this.pruneHistory().slice(-PAGE_SIZE),
+      hasEarlier: this.history.length > PAGE_SIZE,
       stickers: STICKERS,
       commands: COMMANDS.map(({ command, label }) => ({ command, label })),
       audio: this.audio,
@@ -762,6 +774,15 @@ class Room {
     if (!viewer) return
 
     switch (payload.type) {
+      case "earlier": {
+        const history = this.pruneHistory()
+        const end = history.findIndex(m => m.id === payload.before)
+        const start = Math.max(0, end - PAGE_SIZE)
+        return this.send(socket, {
+          type: "earlier", before: payload.before, hasEarlier: start > 0,
+          history: end > 0 ? history.slice(start, end) : [],
+        })
+      }
       case "pulse":
         return this.send(socket, { type: "pulse" })
       case "sync":
@@ -865,8 +886,8 @@ class Room {
   }
 
   post(entry) {
+    this.pruneHistory()
     this.history.push(entry)
-    if (this.history.length > HISTORY_LIMIT) this.history.shift()
     this.broadcast({ type: "chat", message: entry })
   }
 
@@ -1052,6 +1073,7 @@ export function createRoomHub(
 
   const heartbeat = setInterval(() => {
     for (const room of rooms.values()) {
+      room.pruneHistory()
       for (const socket of [...room.viewers.keys(), ...room.companions.keys()]) {
         if (!socket.isAlive) {
           socket.terminate()
@@ -1075,6 +1097,8 @@ export function createRoomHub(
     return [...rooms.values()].map((room) => ({
       code: room.code,
       createdAt: room.createdAt,
+      history: room.pruneHistory(),
+      nextId: room.nextId,
       ownerClientId: room.ownerClientId,
       moderators: [...room.moderators],
       banned: [...room.banned],
@@ -1090,6 +1114,9 @@ export function createRoomHub(
       const code = normalizeCode(entry.code)
       if (code.length !== CODE_LENGTH || rooms.has(code) || rooms.size >= maxRooms) continue
       const room = createRoom(code)
+      room.history = Array.isArray(entry.history) ? entry.history : []
+      room.pruneHistory()
+      room.nextId = Number(entry.nextId) || room.nextId
       room.createdAt = Number(entry.createdAt) || room.createdAt
       room.ownerClientId = entry.ownerClientId ?? null
       room.moderators = new Set(entry.moderators ?? [])

@@ -4,11 +4,13 @@
  */
 
 export function connectParty({ code, name, clientId, onEvent }) {
-  const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`
+  // Static Vercel deployments use the same long-lived hub as the Fly frontend.
+  const url = location.hostname.endsWith(".vercel.app") ? "wss://hyper-gt9mvq.fly.dev/ws" : `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`
 
   let socket = null
   let closed = false
   let joined = false
+  let modern = false
   let attempt = 0
   let retryTimer, deadline, pulse
   let currentName = name
@@ -41,7 +43,10 @@ export function connectParty({ code, name, clientId, onEvent }) {
 
   function check(sync = false) {
     if (closed || document.hidden) return
-    if (!send({ type: sync ? "sync" : "pulse" })) {
+    // Older hubs can return a snapshot via an idempotent join on this socket.
+    const request = modern ? { type: sync ? "sync" : "pulse" }
+      : { type: "join", code, name: currentName, clientId }
+    if (!send(request)) {
       if (socket?.readyState !== WebSocket.CONNECTING) open()
       return
     }
@@ -66,7 +71,8 @@ export function connectParty({ code, name, clientId, onEvent }) {
       if (event.type === "welcome" || event.type === "pulse") {
         clearTimeout(deadline)
         clearTimeout(pulse)
-        pulse = setTimeout(check, 12000)
+        if (event.type === "welcome") modern = event.protocol >= 2
+        pulse = setTimeout(check, modern ? 12000 : 45000)
         if (event.type === "pulse") return
         attempt = 0
         joined = true
@@ -116,6 +122,7 @@ export function connectParty({ code, name, clientId, onEvent }) {
     },
     close,
     sync: resume,
+    earlier: before => send({ type: "earlier", before }),
     ready: (ready) => send({ type: "ready", ready }),
   }
 }

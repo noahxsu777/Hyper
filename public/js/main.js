@@ -10,6 +10,7 @@
 import { $, clamp, fill, h } from "./core/dom.js"
 import { icon } from "./core/icons.js"
 import { api, normalizeCode, prettyHost, setRoomToken, toUrl } from "./core/api.js"
+import { mergeHistory, readRecent, recent, saveRecent, setClock } from "./core/history.js"
 import { connectParty } from "./core/party.js"
 import { colourFor, initialsFor, set, state } from "./core/store.js"
 import { initApps, openAppsGallery, renderActivity, setAppVolume, showCue } from "./apps.js"
@@ -962,6 +963,23 @@ const composer = h(
 )
 
 let unread = 0
+let shown = 100
+function trimChat() {
+  const kept = recent(room.messages)
+  if (kept.length === room.messages.length) return
+  room.messages = kept
+  if (room.tab === "chat" && !els.app.hidden) renderPanelBody()
+}
+setInterval(trimChat, 15000)
+document.addEventListener("visibilitychange", trimChat)
+
+function showEarlier() {
+  const height = panelBody.scrollHeight
+  const top = panelBody.scrollTop
+  shown += 100
+  renderPanelBody()
+  panelBody.scrollTop = top + panelBody.scrollHeight - height
+}
 function renderPanel() {
   if (room.tab === "chat") unread = 0
   const segmented = h(
@@ -994,7 +1012,7 @@ function renderPanelBody() {
   if (room.tab === "people") {
     fill(
       panelBody,
-      h("button.ready-check", {
+      room.modern && h("button.ready-check", {
         text: (room.viewers.find(v => v.id === room.you?.id)?.ready ? "✓ Estoy listo" : "Marcarme listo") +
           ` · ${room.viewers.filter(v => v.ready).length}/${room.viewers.length}`,
         disabled: room.status !== "connected",
@@ -1055,7 +1073,8 @@ function renderPanelBody() {
     return
   }
 
-  if (!room.messages.length) {
+  const visible = state.hideEvents ? room.messages.filter(m => m.kind !== "system") : room.messages
+  if (!visible.length && !room.hasEarlier) {
     fill(
       panelBody,
       h(
@@ -1072,7 +1091,14 @@ function renderPanelBody() {
 
   fill(
     panelBody,
-    ...room.messages.map((message) => {
+    (visible.length > shown || room.hasEarlier) && h("button.resume", {
+      text: "Ver mensajes anteriores · 12 h",
+      onClick: () => {
+        if (visible.length > shown) showEarlier()
+        else room.socket.earlier(room.messages[0]?.id)
+      },
+    }),
+    ...visible.slice(-shown).map((message) => {
       if (message.kind === "system") {
         return h("div.msg.msg--system", null, h("div.msg__text", { text: message.text }))
       }
@@ -1121,6 +1147,7 @@ function renderPanelBody() {
 function showBlocked(title, text) {
   detachStream()
   room.status = "closed"
+  if (room.code) saveRecent(room.code, [])
   wake?.release().catch(() => {})
   els.sheets.replaceChildren()
   renderActivity(null)
@@ -1510,6 +1537,17 @@ async function openSettings() {
 
     return [
       h("div.sheet__title", { text: "Ajustes de la sala" }),
+      h("div.sheet__text", { text: room.modern ? "Historial de la sala · 12 horas" : "Historial en este dispositivo · hasta 12 horas" }),
+      h("label.sheet__toggle", null, "Mostrar avisos de la sala",
+        h("input", { type: "checkbox", checked: !state.hideEvents, onChange: e => {
+          set({ hideEvents: !e.target.checked })
+          renderPanelBody()
+        } })),
+      h("label.sheet__toggle", null, "Texto grande en el chat",
+        h("input", { type: "checkbox", checked: state.largeText, onChange: e => {
+          set({ largeText: e.target.checked })
+          els.panel.dataset.large = String(state.largeText)
+        } })),
       navigator.wakeLock && h("label.sheet__toggle", null, "Mantener la pantalla encendida",
         h("input", { type: "checkbox", checked: state.keepAwake, onChange: e => {
           set({ keepAwake: e.target.checked })
@@ -1771,7 +1809,21 @@ function handleRoomEvent(event) {
       refreshWakeLock()
       room.you = event.you
       room.viewers = event.viewers
-      room.messages = event.history ?? []
+      setClock(event.serverTime)
+      room.modern = event.protocol >= 2
+      const incoming = recent(event.history ?? [])
+      if (room.modern) {
+        const overlap = incoming.length && room.messages.some(m => m.id === incoming[0].id && m.at === incoming[0].at)
+        if (!overlap || !event.hasEarlier) {
+          room.messages = incoming
+          room.hasEarlier = event.hasEarlier
+        } else room.messages = mergeHistory(room.messages, incoming)
+        saveRecent(room.code, [])
+      } else {
+        const cached = event.revived ? [] : readRecent(room.code)
+        room.messages = mergeHistory(cached, incoming)
+        saveRecent(room.code, room.messages)
+      }
       room.stickers = event.stickers ?? []
       room.commands = event.commands ?? []
       room.code = event.code ?? room.code
@@ -1839,9 +1891,16 @@ function handleRoomEvent(event) {
       renderPanel()
       break
 
+    case "earlier":
+      if (room.messages[0]?.id !== event.before) break
+      room.messages = mergeHistory(event.history, room.messages)
+      room.hasEarlier = event.hasEarlier
+      if (room.tab === "chat") showEarlier()
+      break
+
     case "chat":
       room.messages.push(event.message)
-      if (room.messages.length > 200) room.messages.shift()
+      if (!room.modern) saveRecent(room.code, recent(room.messages))
       if (room.tab === "chat") renderPanelBody()
       else if (event.message.kind !== "system") {
         unread++
@@ -2169,6 +2228,7 @@ function enterRoom(code) {
   els.lobby.hidden = true
   els.app.hidden = false
   els.app.dataset.theatre = String(Boolean(state.theatre))
+  els.panel.dataset.large = String(Boolean(state.largeText))
   els.stage.append(volumePopover)
   els.controls.hidden = false
 

@@ -60,3 +60,4 @@ button:active:not(:disabled) { transform:scale(.97) }
 .field-label,.rooms__note,.rooms__empty,.lobby__or,.lobby__or span,.msg--system .msg__text { color:#acabba }
 .lobby__or span { background:transparent }
 .lobby__or::before { display:none }
+.panel[data-large=true] .msg__text { font-size:18px; line-height:1.5 }

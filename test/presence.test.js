@@ -66,3 +66,26 @@ test("live invitations, snapshots, duplicate tabs and private room recovery", { 
   latest.send({ type: "pulse" })
   await pulse
 })
+
+test("12 hour cutoff survives snapshots and retains more than 120 messages", () => {
+  const server = createServer()
+  const hub = createRoomHub(server)
+  const copy = createRoomHub(createServer())
+  try {
+    const room = hub.createRoom()
+    const now = Date.now()
+    const ttl = 12 * 3600000
+    room.post({ id: "expired", at: now - ttl })
+    for (let i = 0; i < 220; i++) room.system("test " + i)
+    copy.restore(JSON.parse(JSON.stringify(hub.serialize())))
+    const restored = copy.getRoom(room.code)
+    assert.equal(restored.history.length, 220)
+    assert.equal(restored.nextId, room.nextId)
+    const first = restored.history[0].at
+    assert.equal(restored.pruneHistory(first + ttl - 1).length, 220)
+    assert.equal(restored.pruneHistory(restored.history.at(-1).at + ttl).length, 0)
+  } finally {
+    hub.close()
+    copy.close()
+  }
+})
