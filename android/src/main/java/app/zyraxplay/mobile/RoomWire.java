@@ -53,6 +53,15 @@ final class RoomWire {
   joined=false;ws=null;
   listener.event(data("type",c==4001?"replaced":"disconnected"));
  }
+ boolean openNetflix(){
+  return send("type","app","action","open","app","netflix");
+ }
+ // Only the numeric title ID travels, never a login path, query or cookie.
+ synchronized boolean netflixTitle(String id,double time,boolean playing){
+  if(id==null||!id.matches("[0-9]{1,16}")||!Double.isFinite(time)||time<0)return false;
+  return send("type","app","action","title","title","https://www.netflix.com/watch/"+id)
+    && send("type","app","action","sync","position",time,"playing",playing);
+ }
  synchronized boolean send(Object... fields){return joined && ws!=null && ws.send(data(fields).toString());}
  synchronized void close(boolean leave){
   if(ws!=null){

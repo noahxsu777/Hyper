@@ -18,14 +18,23 @@ public class Check {
    b.connect();assert get(bb,"welcome").getString("role").equals("guest");
    while(get(aa,"presence").getJSONArray("viewers").length()!=2){}
    b.send("type","chat","text","ok");while(!get(aa,"chat").getJSONObject("message").optString("text").equals("ok")){}
-   a.send("type","app","action","open","app","netflix");
+   assert a.openNetflix();
    assert get(bb,"activity").getJSONObject("activity").getString("kind").equals("netflix");
    String url="https://www.netflix.com/watch/12345678";
-   a.send("type","app","action","title","title",url);
+   b.close(false);
+   b.connect();
+   JSONObject welcome=get(bb,"welcome");
+   assert welcome.getJSONObject("activity").getString("kind").equals("netflix");
+   assert welcome.getJSONArray("viewers").length()==2;
+   assert a.send("type","sync");
+   assert get(aa,"welcome").getJSONArray("viewers").length()==2;
+   assert !a.netflixTitle("login?email=private",0,false);
+   assert !a.netflixTitle("12345?token=secret",0,false);
+   assert a.netflixTitle("12345678",27.2,true);
    assert get(bb,"activity").getJSONObject("activity").getString("title").equals(url);
-   a.send("type","app","action","sync","playing",true,"position",27.2);
+
    assert get(bb,"activity").getJSONObject("activity").getBoolean("playing");
-   a.send("type","app","action","sync","playing",false,"position",33.7);
+   assert a.send("type","app","action","sync","playing",false,"position",33.7);
    JSONObject state=get(bb,"activity").getJSONObject("activity");
    assert !state.getBoolean("playing")&&state.getDouble("position")==33.7;
    b.close(false);b.connect();assert get(bb,"welcome").getJSONObject("activity").getDouble("position")==33.7;
@@ -34,7 +43,7 @@ public class Check {
    a.send("type","app","action","pause");assert !get(bb,"activity").getJSONObject("activity").getBoolean("playing");
    a.send("type","app","action","open","app","twitch","channel","testchannel");
    assert get(bb,"activity").getJSONObject("activity").getString("channel").equals("testchannel");
-   System.out.println("PASS Node+RoomWire: join, roles, chat, Netflix URL/play/pause/seek, reconnect, YouTube pause, Twitch channel");
+   System.out.println("PASS Node+RoomWire: late join, count refresh, rejected private URLs, join, roles, chat, Netflix URL/play/pause/seek, reconnect, YouTube pause, Twitch channel");
   }finally{a.close(true);b.close(true);RoomWire.http.dispatcher().executorService().shutdownNow();RoomWire.http.connectionPool().evictAll();}
  }
 }
