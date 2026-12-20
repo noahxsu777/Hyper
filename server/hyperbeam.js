@@ -50,6 +50,9 @@ export class HyperbeamError extends Error {
  * body. Anything else (network, 5xx) is not our body's fault, and swallowing it
  * would hide a real outage behind a confusing fallback.
  */
+const restricted = err => err instanceof HyperbeamError && err.status === 400 &&
+  /feature.*restricted|restricted.*feature/i.test(err.message)
+
 const isRejection = (err) =>
   err instanceof HyperbeamError && [400, 422].includes(err.status)
 
@@ -130,15 +133,21 @@ export class HyperbeamClient {
    * Start a virtual computer.
    * Resolves to `{ session_id, embed_url, admin_token }`.
    */
-  async createSession({ startUrl, width, height, region, economy = false } = {}) {
+  async createSession({ startUrl, width, height, economy = false } = {}) {
     const base = {
       start_url: startUrl || this.startUrl,
       width: width || (economy ? Math.min(960, this.width) : this.width),
       height: height || (economy ? Math.min(540, this.height) : this.height),
-      fps: economy ? 30 : 60,
-      quality: { mode: "smooth" },
-      ...(["NA", "EU", "AS"].includes(region) ? { region } : {}),
     }
+    const basic = async () => {
+      const session = await this.#request("/vm", { method: "POST", body: { start_url: base.start_url } })
+      this.basicOnly = true
+      this.activeUserAgent = null
+      this.timeoutsApplied = false
+      this.activeOfflineTimeout = null
+      return session
+    }
+    if (this.basicOnly) return basic()
 
     const block = (offline) => ({
       timeout: {
@@ -182,6 +191,7 @@ export class HyperbeamClient {
         }
         return session
       } catch (err) {
+        if (restricted(err)) return basic()
         if (!isRejection(err)) throw err
         lastError = err
         console.warn(`[hyperbeam] configuración rechazada: ${err.message}; probando una más conservadora`)
@@ -214,7 +224,7 @@ export class HyperbeamClient {
         this.activeUserAgent = agent
         return session
       } catch (err) {
-        if (!isRejection(err)) throw err
+        if (restricted(err) || !isRejection(err)) throw err
         console.warn(`[hyperbeam] user_agent "${agent}" rechazado: ${err.message}`)
       }
     }

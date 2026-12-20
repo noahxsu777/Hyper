@@ -1656,7 +1656,7 @@ async function openSettings() {
           fitToScreen()
         } }, ...[["auto","Automática"],["smooth","Video fluido"],["instant","Baja latencia"],["save","Ahorrar datos"]].map(([value,text]) =>
           h("option",{value,text,selected:(state.playback || "auto") === value})))),
-      h("div.sheet__text", { text: "El modo automático prioriza la fluidez al mirar y la respuesta al tocar. Los cambios de FPS se aplican al abrir un nuevo navegador." }),
+      h("div.sheet__text", { text: "El modo automático prioriza la fluidez al mirar y la respuesta al tocar." }),
       h("div.sheet__text", { text: room.modern ? "Historial de la sala · 12 horas" : "Historial en este dispositivo · hasta 12 horas" }),
       h("label.sheet__toggle.opacity-range", null, "Fondo del chat flotante",
         h("input", { type:"range", min:"10", max:"95", value:Math.round(100*(state.chatOpacity ?? 0.54)),

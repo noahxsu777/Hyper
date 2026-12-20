@@ -25,7 +25,7 @@ test("a burst of overlapping resizes submits only first and final dimensions", a
   assert.deepEqual(calls,[[600,400],[798,400]])
 })
 
-test("request 60 FPS for smooth playback, 30 for economy, skip previously rejected settings", async t => {
+test("use default FPS, quality and region, including for older clients", async t => {
   const calls = []
   t.mock.method(globalThis,"fetch",async (url, opts) => {
     const data = JSON.parse(opts.body)
@@ -35,13 +35,11 @@ test("request 60 FPS for smooth playback, 30 for economy, skip previously reject
   })
   const client = new HyperbeamClient({apiKey:"test",userAgent:"invalid"})
   await client.createSession({region:"NA"})
-  assert.equal(calls.at(-1).fps,60)
-  assert.equal(calls.at(-1).region,"NA")
-  assert.equal(calls.at(-1).quality.mode,"smooth")
+  for (const body of calls) for (const key of ["fps","region","quality"]) assert.ok(!(key in body))
   assert.equal(calls.length,2)
   await client.createSession({region:"invalid", economy:true})
   assert.equal(calls.length,3)
-  assert.equal(calls[2].fps,30)
+  assert.equal(calls[2].fps,undefined)
   assert.equal(calls[2].region,undefined)
   assert.equal(calls[2].width,960)
 })
@@ -51,4 +49,31 @@ test("do not retry quota failures as invalid configuration", async t => {
   const client = new HyperbeamClient({apiKey:"test",userAgent:"custom"})
   await assert.rejects(client.createSession(), {status:429})
   assert.equal(f.mock.callCount(),1)
+})
+
+test("restricted option falls back once to the basic session and remembers it", async t => {
+  const calls = []
+  t.mock.method(globalThis, "fetch", async (_, opts) => {
+    const body = JSON.parse(opts.body)
+    calls.push(body)
+    if (Object.keys(body).length > 1) return Response.json({
+      error: "A feature you are trying to use is restricted, please contact founders@hyperbeam.com to get it enabled"
+    }, {status:400})
+    return Response.json({session_id:"ok"})
+  })
+  const client = new HyperbeamClient({apiKey:"test",userAgent:"custom"})
+  for (const startUrl of ["https://example.org/a","https://example.org/b"]) {
+    const session = await client.createSession({startUrl})
+    assert.equal(session.session_id,"ok")
+    assert.deepEqual(calls.at(-1), {start_url:startUrl})
+  }
+  assert.equal(calls.length,3)
+})
+
+test("stop after a restricted basic session", async t => {
+  const f = t.mock.method(globalThis,"fetch",async () =>
+    Response.json({message:"A feature you are trying to use is restricted"}, {status:400}))
+  const client = new HyperbeamClient({apiKey:"test"})
+  await assert.rejects(client.createSession(), {status:400})
+  assert.equal(f.mock.callCount(),2)
 })

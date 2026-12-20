@@ -1,5 +1,5 @@
-// Warm the client and discover the host's closest region. Neither creates a VM.
-let sdk, region, probing
+// Warm the client without creating a billed VM.
+let sdk
 export function loadPlayer() {
   sdk ??= import("/vendor/hyperbeam.js").catch(error => {
     sdk = null
@@ -9,12 +9,7 @@ export function loadPlayer() {
 }
 
 export function preparePlayer() {
-  loadPlayer().then(client => {
-    if (region || probing || !client.getRegionInfo) return
-    probing = client.getRegionInfo().then(info => {
-      if (["NA", "EU", "AS"].includes(info.region)) region = info.region
-    }).catch(() => {}).finally(() => { probing = null })
-  }).catch(() => {})
+  loadPlayer().catch(() => {})
 }
 
 export function economical(connection, mode) {
@@ -25,7 +20,7 @@ export function economical(connection, mode) {
 }
 
 export function sessionOptions(mode) {
-  return { region, economy: economical(navigator.connection, mode) }
+  return { economy: economical(navigator.connection, mode) }
 }
 
 // Quantise to even dimensions and enforce both the SDK edge and area limits.

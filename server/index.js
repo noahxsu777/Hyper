@@ -224,7 +224,6 @@ app.post("/api/rooms/:code/session", async (req, res, next) => {
       room.inflight = hyperbeam
         .createSession({
           startUrl: req.body?.startUrl,
-          region: req.body?.region,
           economy: req.body?.economy === true,
         })
         .then((session) => {
