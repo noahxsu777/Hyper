@@ -266,3 +266,14 @@ button:active:not(:disabled) { transform:scale(.97) }
 @keyframes solo-fade {to {opacity:.12}}
 img.service__dot,img.app-tile__mark,.app img.source-mark,.app[data-media=youtube] img.source-mark {object-fit:contain;background:#050508;padding:4px}
 .cinema__actions img {object-fit:contain}
+
+/* Keep the splash edge to edge and fit the remote tablet without cropping. */
+.app[data-solo=true] .screen { container-type:size; background:#000 }
+.app[data-solo=true] .screen__mount {
+  margin:auto; width:min(100cqw,75cqh); height:min(100cqh,133.33333cqw);
+}
+@container (aspect-ratio > 1/1) {
+  .app[data-solo=true] .screen__mount {
+    width:min(100cqw,133.33333cqh); height:min(100cqh,75cqw);
+  }
+}

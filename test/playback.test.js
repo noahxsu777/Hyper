@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { createResizer, economical, streamSize } from "../public/js/core/playback.js"
+import { createResizer, economical, streamSize, tabletSize } from "../public/js/core/playback.js"
 import { HyperbeamClient } from "../server/hyperbeam.js"
 
 test("automatic mode respects reduced data and limits the requested resolution", () => {
@@ -76,4 +76,16 @@ test("stop after a restricted basic session", async t => {
   const client = new HyperbeamClient({apiKey:"test"})
   await assert.rejects(client.createSession(), {status:400})
   assert.equal(f.mock.callCount(),2)
+})
+
+test("tablet view follows the device and stays within the stream budget", () => {
+  assert.deepEqual(tabletSize(390,815,1920*1080,false),[768,1024])
+  assert.deepEqual(tabletSize(815,390,1920*1080,false),[1024,768])
+  assert.equal(tabletSize(0,0,0,false),null)
+  for (const cap of [480000,900000]) {
+    const [w,h] = tabletSize(768,1024,cap,true)
+    assert.equal(w*4,h*3)
+    assert(w*h <= Math.min(cap,960*540))
+    assert(w%2 === 0 && h%2 === 0)
+  }
 })

@@ -1,4 +1,4 @@
-import { loadPlayer, preparePlayer, sessionOptions, createResizer, streamSize } from "./core/playback.js"
+import { loadPlayer, preparePlayer, sessionOptions, createResizer, streamSize, tabletSize } from "./core/playback.js"
 /**
  * ZyraxPlay.
  *
@@ -820,9 +820,6 @@ function applyFullscreenState(active) {
   floatingControls(false)
   if (active) {
     displayChat(els.app.dataset.solo !== "true" && state.overlayChat !== false)
-    screen.orientation?.lock?.("landscape")?.catch(() => {})
-  } else {
-    try { screen.orientation?.unlock?.() } catch {}
   }
   setTimeout(fitToScreen, active ? 350 : 200)
 }
@@ -1683,7 +1680,10 @@ function fitToScreen() {
     const hb = room.hb
     if (!hb || !isOwner() || document.hidden || els.app.dataset.keyboard === "true") return
     const {width, height} = els.screen.getBoundingClientRect()
-    const size = streamSize(width, height, devicePixelRatio, hb.maxArea, sessionOptions(state.playback).economy)
+    const economy = sessionOptions(state.playback).economy
+    const size = els.app.dataset.solo === "true"
+      ? tabletSize(width, height, hb.maxArea, economy)
+      : streamSize(width, height, devicePixelRatio, hb.maxArea, economy)
     if (!size) return
     try { await resizeStream(hb, size) }
     catch (error) { console.warn("[party] resize rechazado", error) }

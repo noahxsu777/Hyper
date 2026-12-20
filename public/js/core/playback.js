@@ -35,6 +35,15 @@ export function streamSize(width, height, pixelRatio, maxArea, economy) {
   return [w,h]
 }
 
+// Keep the shared browser at tablet proportions even on narrow phones.
+export function tabletSize(width, height, maxArea, economy) {
+  if (!(width > 0 && height > 0)) return null
+  const budget = Math.min(maxArea || Infinity, economy ? 960 * 540 : 768 * 1024)
+  const unit = 2 * Math.floor(Math.sqrt(budget / 12) / 2)
+  if (unit * 3 < 256) return null
+  return width > height ? [unit * 4, unit * 3] : [unit * 3, unit * 4]
+}
+
 export function createResizer() {
   let busy = false, pending, last
   return async function resize(hb, size) {
