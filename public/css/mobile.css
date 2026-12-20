@@ -376,4 +376,4 @@ img.service__dot,img.app-tile__mark,.app img.source-mark,.app[data-media=youtube
 .address .nav-page svg {color:#e4defa;width:19px;height:19px}
 .app[data-media=youtube] .appview__foot:has(.btn:only-child) {display:none}
 .app[data-media=youtube][data-moderator=true][data-fullscreen=false]:has(.appview__foot>.btn:only-child) .screen {height:max(226px,56.25vw)}
-.app[data-fullscreen=true][data-tools=true][data-media=youtube][data-moderator=true] .appview__foot:not(:has(.btn:only-child)) {top:68px;left:10px;width:min(340px,calc(100% - 20px))}
+.app[data-fullscreen=true][data-tools=true][data-media=youtube][data-moderator=true] .appview__foot:not(:has(.btn:only-child)) {top:max(134px,calc(122px + env(safe-area-inset-top)));left:auto;right:10px;width:min(340px,calc(100% - 20px))}

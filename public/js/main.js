@@ -1595,7 +1595,7 @@ function detachStream() {
   hideSplash()
   leaveSolo()
   streamVersion++
-  clearTimeout(stallTimer)
+  clearRecovery()
   streamUrl = null
   clearTimeout(resizeTimer)
   clearTimeout(bufferTimer)
@@ -1618,6 +1618,25 @@ function syncScreen(session) {
 
 let stallTimer = null
 let reattaching = false
+let reconnectAttempts = 0
+function scheduleRecovery(delay) {
+  if (stallTimer != null) return
+  if (reconnectAttempts >= 2) {
+    showStalled("No llegó el vídeo. Comprueba tu conexión.")
+    return
+  }
+  const version = streamVersion
+  stallTimer = setTimeout(() => {
+    stallTimer = null
+    if (version !== streamVersion || document.hidden || reattaching || room.starting) return
+    reconnectAttempts++
+    reattach()
+  }, delay)
+}
+function clearRecovery() {
+  clearTimeout(stallTimer)
+  stallTimer = null
+}
 
 /** The badge, with a way out for someone staring at a spinner. */
 function showStalled(text) {
@@ -1628,7 +1647,7 @@ function showStalled(text) {
     els.badge,
     h("span.spinner", { style: { width: "13px", height: "13px" } }),
     h("span", { text }),
-    h("button.badge__retry", { type: "button", text: "Reintentar", onClick: () => reattach() }),
+    h("button.badge__retry", { type: "button", text: "Reintentar", onClick: () => { reconnectAttempts = 0; reattach() } }),
   )
 }
 
@@ -1654,13 +1673,13 @@ function forgetDeadSession() {
 async function reattach() {
   if (reattaching || room.starting || room.status === "closed") return
   reattaching = true
-  clearTimeout(stallTimer)
+  clearRecovery()
   showStalled("Reconectando…")
 
   try {
     const version = streamVersion
     const session = await api.getSession(room.code)
-    if (version !== streamVersion) return
+    if (version !== streamVersion || (room.hb && streamPlaying)) return
     detachStream()
     if (!session) {
       renderTopbar()
@@ -1685,6 +1704,8 @@ async function attach(Hyperbeam, session) {
   showLoading("Conectando con el vídeo…")
 
   streamPlaying = false
+  room.connection = "connecting"
+  if (!reattaching) reconnectAttempts = 0
   const version = ++streamVersion
   streamUrl = session.embedUrl
   room.starting = true
@@ -1697,8 +1718,9 @@ async function attach(Hyperbeam, session) {
     onDisconnect: (event) => {
       if (version !== streamVersion) return
       streamVersion++
+      streamPlaying = false
       room.starting = false
-      clearTimeout(stallTimer)
+      clearRecovery()
       room.hb = null
       renderTopbar()
       renderControls()
@@ -1717,7 +1739,7 @@ async function attach(Hyperbeam, session) {
         return
       }
       showStalled("Recuperando el video…")
-      stallTimer = setTimeout(reattach, 1200)
+      scheduleRecovery(1800)
     },
     onConnectionStateChange: ({ state: connection }) => {
       if (version !== streamVersion) return
@@ -1725,22 +1747,23 @@ async function attach(Hyperbeam, session) {
       checkStream()
       room.connection = connection
       if (connection === "playing") {
-        clearTimeout(stallTimer)
+        reconnectAttempts = 0
+        clearRecovery()
         els.badge.hidden = true
         return
       }
       if (connection === "reconnecting") {
+        if (pendingService && reconnectAttempts < 2) return scheduleRecovery(15000)
         showStalled("Reconectando…")
         // If it is still stuck after this, the stream is not coming back on its
         // own and a fresh attach is the only thing that will fix it.
-        clearTimeout(stallTimer)
-        stallTimer = setTimeout(reattach, 9000)
+        scheduleRecovery(15000)
         return
       }
       if (connection === "failed") {
         showStalled("Se perdió la conexión")
-        clearTimeout(stallTimer)
-        stallTimer = setTimeout(reattach, 1500)
+        clearRecovery()
+        scheduleRecovery(3000)
       }
     },
     onCloseWarning: (event) => {
@@ -1770,9 +1793,10 @@ async function attach(Hyperbeam, session) {
   resizeStream = createResizer()
   // A guest watches: their clicks and keys never reach the shared browser.
   room.hb.disableInput = !canModerate()
-  room.connection = streamPlaying ? "playing" : "connecting"
-  clearTimeout(stallTimer)
-  els.badge.hidden = true
+  if (streamPlaying) {
+    clearRecovery()
+    els.badge.hidden = true
+  } else scheduleRecovery(20000)
 
   room.starting = false
   els.overlay.hidden = true
@@ -2110,8 +2134,8 @@ document.addEventListener("visibilitychange", () => {
     } catch {
       /* the SDK is past nudging */
     }
-    clearTimeout(stallTimer)
-    stallTimer = setTimeout(reattach, 6000)
+    clearRecovery()
+    scheduleRecovery(10000)
   }
   fitToScreen()
 })
