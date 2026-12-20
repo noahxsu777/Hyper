@@ -1,0 +1,68 @@
+import test from "node:test"
+import assert from "node:assert/strict"
+import { createServer } from "node:http"
+import { once } from "node:events"
+import { WebSocket } from "ws"
+import { createRoomHub } from "../server/rooms.js"
+
+test("live invitations, snapshots, duplicate tabs and private room recovery", { timeout: 8000 }, async t => {
+  const server = createServer()
+  const hub = createRoomHub(server)
+  const clients = new Set()
+  t.after(() => {
+    for (const client of clients) client.terminate()
+    hub.close()
+    server.close()
+  })
+  server.listen(0, "127.0.0.1")
+  await once(server, "listening")
+  const { code } = hub.createRoom()
+
+  async function open(name, expected = "welcome") {
+    const ws = new WebSocket(`ws://127.0.0.1:${server.address().port}/ws`)
+    clients.add(ws)
+    await once(ws, "open")
+    const send = payload => ws.send(JSON.stringify(payload))
+    const next = (type, matches = () => true) => new Promise(resolve => {
+      function read(data) {
+        const event = JSON.parse(data)
+        if (event.type !== type || !matches(event)) return
+        ws.off("message", read)
+        resolve(event)
+      }
+      ws.on("message", read)
+    })
+    const result = next(expected)
+    send({ type: "join", code, name, clientId: name })
+    return { ws, next, send, result: await result }
+  }
+
+  const host = await open("A")
+  assert.equal(host.result.role, "owner")
+  const arrival = host.next("presence")
+  const guest = await open("B")
+  assert.deepEqual((await arrival).viewers, guest.result.viewers)
+  assert.equal(guest.result.viewers.length, 2)
+  const ready = host.next("presence")
+  guest.send({ type: "ready", ready: true })
+  assert.equal((await ready).viewers[1].ready, true)
+  const lock = guest.next("presence", e => e.locked)
+  host.send({ type: "lock", locked: true })
+  assert.equal((await lock).locked, true)
+  await open("C", "denied")
+  const left = host.next("presence")
+  guest.ws.close()
+  assert.equal((await left).viewers.length, 1)
+  const back = await open("B")
+  assert.equal(back.result.viewers.length, 2)
+  const replaced = once(back.ws, "close")
+  const latest = await open("B")
+  assert.equal((await replaced)[0], 4001)
+  assert.equal(latest.result.viewers.length, 2)
+  const snapshot = latest.next("welcome")
+  latest.send({ type: "sync" })
+  assert.equal((await snapshot).token, latest.result.token)
+  const pulse = latest.next("pulse")
+  latest.send({ type: "pulse" })
+  await pulse
+})

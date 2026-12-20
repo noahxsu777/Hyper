@@ -1,0 +1,11 @@
+{
+  "name": "Watch Party",
+  "short_name": "Watch Party",
+  "lang": "es",
+  "display": "standalone",
+  "start_url": "/",
+  "scope": "/",
+  "background_color": "#08080e",
+  "theme_color": "#101018",
+  "icons": [{ "src": "/watch.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

@@ -8,44 +8,98 @@ export function connectParty({ code, name, clientId, onEvent }) {
 
   let socket = null
   let closed = false
+  let joined = false
   let attempt = 0
-  let retryTimer = null
+  let retryTimer, deadline, pulse
   let currentName = name
+  const events = new AbortController()
+  const listen = (target, event, handler) =>
+    target.addEventListener(event, handler, { signal: events.signal })
+
+  function reset() {
+    clearTimeout(retryTimer)
+    clearTimeout(deadline)
+    clearTimeout(pulse)
+    joined = false
+    const old = socket
+    socket = null
+    old?.close()
+  }
+
+  function retry() {
+    if (closed) return
+    reset()
+    onEvent({ type: "status", status: "reconnecting" })
+    retryTimer = setTimeout(open, Math.min(6000, 400 * 2 ** attempt++) + Math.random() * 250)
+  }
+
+  function send(payload) {
+    if (!joined || socket?.readyState !== WebSocket.OPEN) return false
+    socket.send(JSON.stringify(payload))
+    return true
+  }
+
+  function check(sync = false) {
+    if (closed || document.hidden) return
+    if (!send({ type: sync ? "sync" : "pulse" })) {
+      if (socket?.readyState !== WebSocket.CONNECTING) open()
+      return
+    }
+    clearTimeout(pulse)
+    clearTimeout(deadline)
+    deadline = setTimeout(retry, 4500)
+  }
 
   function open() {
     if (closed) return
-    socket = new WebSocket(url)
-
-    socket.addEventListener("open", () => {
-      attempt = 0
-      onEvent({ type: "status", status: "connected" })
-      socket.send(JSON.stringify({ type: "join", code, name: currentName, clientId }))
-    })
-
-    socket.addEventListener("message", (event) => {
-      try {
-        onEvent(JSON.parse(event.data))
-      } catch {
-        /* ignore anything that is not JSON */
+    reset()
+    const ws = socket = new WebSocket(url)
+    deadline = setTimeout(retry, 9000)
+    ws.onopen = () => {
+      if (ws !== socket) return
+      ws.send(JSON.stringify({ type: "join", code, name: currentName, clientId }))
+    }
+    ws.onmessage = ({ data }) => {
+      if (ws !== socket) return
+      let event
+      try { event = JSON.parse(data) } catch { return }
+      if (event.type === "welcome" || event.type === "pulse") {
+        clearTimeout(deadline)
+        clearTimeout(pulse)
+        pulse = setTimeout(check, 12000)
+        if (event.type === "pulse") return
+        attempt = 0
+        joined = true
       }
-    })
-
-    socket.addEventListener("close", () => {
-      if (closed) return
-      onEvent({ type: "status", status: "reconnecting" })
-      // Back off, but never wait more than a few seconds — people are waiting.
-      const delay = Math.min(6000, 600 * 2 ** attempt++)
-      retryTimer = setTimeout(open, delay)
-    })
-
-    socket.addEventListener("error", () => socket.close())
+      onEvent(event)
+    }
+    ws.onclose = ({ code }) => {
+      if (ws !== socket) return
+      if (code === 4001) {
+        close()
+        onEvent({ type: "replaced" })
+      } else retry()
+    }
+    ws.onerror = () => { if (ws === socket) retry() }
   }
 
+  function close() {
+    closed = true
+    events.abort()
+    reset()
+  }
+
+  const resume = () => {
+    if (document.hidden) return
+    if (joined) check(true)
+    else if (!socket) open()
+  }
+  listen(document, "visibilitychange", resume)
+  listen(window, "pageshow", resume)
+  listen(window, "online", resume)
+  listen(window, "offline", retry)
+  listen(window, "pagehide", reset)
   open()
-
-  const send = (payload) => {
-    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(payload))
-  }
 
   return {
     chat: (text) => send({ type: "chat", text }),
@@ -60,10 +114,8 @@ export function connectParty({ code, name, clientId, onEvent }) {
       currentName = next
       send({ type: "rename", name: next })
     },
-    close() {
-      closed = true
-      clearTimeout(retryTimer)
-      socket?.close()
-    },
+    close,
+    sync: resume,
+    ready: (ready) => send({ type: "ready", ready }),
   }
 }

@@ -177,6 +177,7 @@ class Room {
     this.emptyTimer = null
     this.idleSessionTimer = null
     this.goodbyes = new Map()
+    this.recentMembers = new Map()
 
     /** Since when the room has had nobody in it; null while occupied. */
     this.emptySince = Date.now()
@@ -218,7 +219,7 @@ class Room {
   roster() {
     return [...this.viewers.values()]
       .sort((a, b) => a.joinedAt - b.joinedAt)
-      .map(({ id, name, clientId }) => ({ id, name, role: this.roleOf(clientId) }))
+      .map(({ id, name, clientId, ready }) => ({ id, name, ready: !!ready, role: this.roleOf(clientId) }))
   }
 
   state() {
@@ -288,7 +289,8 @@ class Room {
     }
 
     const returning = this.viewerByClientId(clientId)
-    if (this.locked && !returning && this.ownerClientId && this.ownerClientId !== clientId) {
+    const resuming = (this.recentMembers.get(clientId) ?? 0) > Date.now()
+    if (this.locked && !returning && !resuming && this.ownerClientId && this.ownerClientId !== clientId) {
       return { ok: false, reason: "La sala está cerrada." }
     }
 
@@ -296,7 +298,7 @@ class Room {
     if (returning) {
       const stale = returning.socket
       this.viewers.delete(stale)
-      if (stale !== socket) stale.close()
+      if (stale !== socket) stale.close(4001, "replaced")
       viewer = { ...returning, name, socket }
     } else {
       viewer = {
@@ -308,6 +310,7 @@ class Room {
         socket,
       }
     }
+    this.recentMembers.delete(clientId)
     this.viewers.set(socket, viewer)
     this.emptySince = null
 
@@ -325,6 +328,14 @@ class Room {
     // First one in owns the room; a returning owner gets it straight back.
     if (!this.ownerClientId || this.ownerClientId === clientId) this.claimOwnership(viewer)
 
+    this.welcome(viewer, revived)
+    this.announce()
+    if (!returning && !goodbye) this.system(`${viewer.name} se ha unido`)
+    return { ok: true, viewer }
+  }
+
+  welcome(viewer, revived = false) {
+    const { socket, clientId } = viewer
     this.send(socket, {
       type: "welcome",
       you: { id: viewer.id, name: viewer.name },
@@ -339,9 +350,6 @@ class Room {
       activity: this.publicActivity(),
       ...this.state(),
     })
-    this.announce()
-    if (!returning && !goodbye) this.system(`${viewer.name} se ha unido`)
-    return { ok: true, viewer }
   }
 
   leave(socket) {
@@ -349,6 +357,13 @@ class Room {
     this.viewers.delete(socket)
     if (!viewer) return
     this.announce()
+
+    // Preserve admission during a short network interruption, including in a locked room.
+    const now = Date.now()
+    for (const [id, until] of this.recentMembers) {
+      if (until <= now) this.recentMembers.delete(id)
+    }
+    this.recentMembers.set(viewer.clientId, now + 180000)
 
     // Locking a phone drops the socket. Give them a moment before the room
     // announces a departure they never meant.
@@ -433,6 +448,7 @@ class Room {
   setLocked(actorClientId, locked) {
     if (this.roleOf(actorClientId) !== "owner") return
     if (this.locked === Boolean(locked)) return
+    this.recentMembers.clear()
     this.locked = Boolean(locked)
     this.system(this.locked ? "La sala está cerrada" : "La sala está abierta")
     this.announce()
@@ -746,6 +762,16 @@ class Room {
     if (!viewer) return
 
     switch (payload.type) {
+      case "pulse":
+        return this.send(socket, { type: "pulse" })
+      case "sync":
+        return this.welcome(viewer)
+      case "ready":
+        if (viewer.ready !== Boolean(payload.ready)) {
+          viewer.ready = Boolean(payload.ready)
+          this.announce()
+        }
+        return
       case "chat": {
         const text = clean(payload.text, TEXT_LIMIT)
         if (!text) return
@@ -1035,7 +1061,7 @@ export function createRoomHub(
         socket.ping()
       }
     }
-  }, 30000)
+  }, 15000)
   heartbeat.unref?.()
 
   /* ------------------------------------------------------- persistence */

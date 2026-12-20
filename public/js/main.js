@@ -163,14 +163,10 @@ function sheet(build, { dismissable = true } = {}) {
    -------------------------------------------------------------------------- */
 
 function renderTopbar() {
-  const live = room.hb ? "true" : room.starting ? "connecting" : "false"
-  const statusText = room.hb
-    ? "Navegador compartido en marcha"
-    : room.status === "connected"
-      ? "Listo para empezar"
-      : room.status === "reconnecting"
-        ? "Reconectando…"
-        : "Conectando…"
+  const live = room.status !== "connected" ? "connecting" : room.hb ? "true" : room.starting ? "connecting" : "false"
+  const statusText = room.status === "reconnecting" ? "Reconectando…" : room.hb
+    ? "En vivo"
+    : room.status === "connected" ? "En línea" : "Conectando…"
 
   const count = room.viewers.length
   const faces = room.viewers.slice(0, 4).map((viewer) =>
@@ -208,9 +204,15 @@ function renderTopbar() {
         }),
       ),
     ),
-    h("div.faces", null, ...faces),
+    h("button.faces", { "aria-label": "Ver participantes", onClick: () => {
+      set({ theatre: false })
+      els.app.dataset.theatre = "false"
+      room.tab = "people"
+      renderPanel()
+    } }, ...faces),
     h("button.pill-btn", {
       type: "button",
+      "aria-label": "Invitar",
       html: `${icon("share", { size: 16 })}<span>Invitar</span>`,
       onClick: invite,
     }),
@@ -233,6 +235,17 @@ function invite() {
     h("div.sheet__title", { text: "Invita a la sala" }),
     h("div.sheet__text", { text: "Comparte el código, o el enlace directo." }),
     h("div.code-display", { text: room.code ?? "—" }),
+    navigator.share && h("button.btn", {
+      text: "Compartir invitación",
+      onClick: async () => {
+        try {
+          await navigator.share({ title: "Watch Party", text: "Entra a mi sala " + room.code, url })
+          close()
+        } catch (error) {
+          if (error.name !== "AbortError") toast({ title: "Puedes copiar el enlace" })
+        }
+      },
+    }),
     h("input.field", {
       value: url,
       readonly: true,
@@ -242,6 +255,7 @@ function invite() {
       type: "button",
       text: "Copiar enlace",
       onClick: () => {
+        if (!navigator.clipboard) return toast({ title: "Selecciona y copia el enlace", text: url })
         navigator.clipboard
           ?.writeText(url)
           .then(() => {
@@ -318,26 +332,26 @@ function showIdle(note) {
     h("p.overlay__note", {
       text:
         note ??
-        "Abre el navegador compartido: todos veréis exactamente la misma pantalla, al mismo tiempo.",
+        "Elige una app o abre el navegador para ver juntos.",
     }),
     h("button.overlay__cta", {
       type: "button",
       disabled: !configured,
-      html: `${icon("power", { size: 21 })}<span>Abrir el navegador compartido</span>`,
+      html: `${icon("power", { size: 21 })}<span>Abrir navegador</span>`,
       onClick: () => start(),
     }),
     // The other road: synced YouTube, Twitch, cues and games. No Hyperbeam
     // minutes involved, so it works even when the key above is missing.
     h("button.overlay__apps", {
       type: "button",
-      html: `${icon("apps", { size: 19 })}<span>Apps de la sala — vídeo y juegos</span>`,
+      html: `${icon("apps", { size: 19 })}<span>Videos y juegos</span>`,
       onClick: openAppsGallery,
     }),
     // `text`, not `html`: the message can carry an upstream API response, and
     // that is not ours to trust as markup.
     !configured
       ? h("p.overlay__note", {
-          text: room.config?.error ?? "Falta la clave HYPERBEAM_API_KEY en el servidor.",
+          text: "El navegador está desactivado. Puedes usar las apps de la sala.",
         })
       : null,
     configured && canModerate() ? servicesGrid() : null,
@@ -551,6 +565,7 @@ function renderControls() {
   // With an app on the screen, the browser-only controls are dead weight —
   // CSS hides them and hands the row back to the picture. And when anything
   // is actually showing, the phone gives the screen more height.
+  els.controls.dataset.driver = String(live)
   els.controls.dataset.app = String(Boolean(room.activity))
   els.app.dataset.live = String(Boolean(room.hb || room.activity || room.starting))
 
@@ -913,7 +928,10 @@ function playEffect({ url, kind = "lottie", duration = 5000, by }) {
 function sendChat() {
   const text = composerField.value.trim()
   if (!text) return
-  room.socket?.chat(text)
+  if (!room.socket?.chat(text)) {
+    toast({ title: "Sin conexión", text: "Conservamos tu mensaje. Envíalo al reconectar." })
+    return
+  }
   composerField.value = ""
   composerField.style.height = "auto"
   composerSend.disabled = true
@@ -943,12 +961,14 @@ const composer = h(
   composerSend,
 )
 
+let unread = 0
 function renderPanel() {
+  if (room.tab === "chat") unread = 0
   const segmented = h(
     "div.segmented",
     null,
     ...[
-      { id: "chat", label: "Chat" },
+      { id: "chat", label: unread ? `Chat · ${unread}` : "Chat" },
       { id: "people", label: `Gente (${room.viewers.length})` },
     ].map((item) =>
       h("button", {
@@ -963,7 +983,9 @@ function renderPanel() {
     ),
   )
 
-  fill(els.panel, segmented, panelBody, effectLayer, composer)
+  // Keep the composer mounted so presence updates never dismiss the keyboard.
+  if (composer.isConnected) els.panel.firstElementChild.replaceWith(segmented)
+  else fill(els.panel, segmented, panelBody, effectLayer, composer)
   composer.hidden = room.tab !== "chat"
   renderPanelBody()
 }
@@ -972,6 +994,12 @@ function renderPanelBody() {
   if (room.tab === "people") {
     fill(
       panelBody,
+      h("button.ready-check", {
+        text: (room.viewers.find(v => v.id === room.you?.id)?.ready ? "✓ Estoy listo" : "Marcarme listo") +
+          ` · ${room.viewers.filter(v => v.ready).length}/${room.viewers.length}`,
+        disabled: room.status !== "connected",
+        onClick: () => room.socket.ready(!room.viewers.find(v => v.id === room.you?.id)?.ready),
+      }),
       ...room.viewers.map((viewer) => {
         const isYou = viewer.id === room.you?.id
         const theirRole = viewer.role ?? "guest"
@@ -992,7 +1020,7 @@ function renderPanelBody() {
             text: initialsFor(viewer.name),
             style: { background: colourFor(viewer.id + viewer.name) },
           }),
-          h("span.person__name", { text: viewer.name }),
+          h("span.person__name", { text: (viewer.ready ? "✓ " : "") + viewer.name }),
           theirRole !== "guest"
             ? h("span.tag", {
                 dataset: { tone: theirRole === "owner" ? "ok" : "accent" },
@@ -1091,7 +1119,11 @@ function renderPanelBody() {
 
 /** A dead end: kicked, refused, or a room that no longer exists. */
 function showBlocked(title, text) {
-  room.hb = null
+  detachStream()
+  room.status = "closed"
+  wake?.release().catch(() => {})
+  els.sheets.replaceChildren()
+  renderActivity(null)
   stopRoomsPoll()
   els.app.hidden = true
   fill(
@@ -1144,6 +1176,7 @@ async function start(startUrl) {
     return
   }
   if (room.starting) return
+  const version = streamVersion
   room.starting = true
   renderTopbar()
   showLoading("Arrancando el navegador compartido…")
@@ -1153,8 +1186,9 @@ async function start(startUrl) {
       import("/vendor/hyperbeam.js"),
       api.startSession(room.code, { startUrl }),
     ])
+    if (version !== streamVersion || room.status === "closed") return
     await attach(Hyperbeam, session)
-    if (startUrl) navigate(startUrl)
+    if (room.hb && startUrl) navigate(startUrl)
   } catch (error) {
     console.error("[party] no se pudo abrir el navegador", error)
     room.starting = false
@@ -1170,7 +1204,10 @@ async function join(session) {
   renderTopbar()
   showLoading("Conectando con la sala…")
   try {
+    streamUrl = session.embedUrl
+    const version = streamVersion
     const { default: Hyperbeam } = await import("/vendor/hyperbeam.js")
+    if (version !== streamVersion) return
     await attach(Hyperbeam, session)
   } catch (error) {
     console.error("[party] no se pudo conectar", error)
@@ -1178,6 +1215,29 @@ async function join(session) {
     renderTopbar()
     showError(error)
   }
+}
+
+let streamVersion = 0
+let streamUrl = null
+function detachStream() {
+  streamVersion++
+  clearTimeout(stallTimer)
+  streamUrl = null
+  const old = room.hb
+  room.hb = null
+  room.starting = false
+  try { old?.destroy() } catch {}
+  els.mount.replaceChildren()
+  els.badge.hidden = true
+}
+
+function syncScreen(session) {
+  if (streamUrl && streamUrl !== session?.embedUrl) detachStream()
+  if (room.starting && session && !streamUrl) streamUrl = session.embedUrl
+  if (session) {
+    renderActivity(null)
+    join(session)
+  } else renderActivityView()
 }
 
 let stallTimer = null
@@ -1214,30 +1274,27 @@ function forgetDeadSession() {
  * beyond saving, and no amount of waiting brings it round.
  */
 async function reattach() {
-  if (reattaching || !room.hb) return
+  if (reattaching || room.starting || room.status === "closed") return
   reattaching = true
   clearTimeout(stallTimer)
   showStalled("Reconectando…")
 
   try {
-    try {
-      room.hb.destroy()
-    } catch {
-      /* it was already gone */
-    }
-    room.hb = null
-    els.mount.replaceChildren()
-
+    const version = streamVersion
     const session = await api.getSession(room.code)
+    if (version !== streamVersion) return
+    detachStream()
     if (!session) {
       renderTopbar()
       renderControls()
-      showIdle("El navegador compartido se ha cerrado.")
+      renderActivityView()
       return
     }
     const { default: Hyperbeam } = await import("/vendor/hyperbeam.js")
+    if (version + 1 !== streamVersion || room.starting) return
     await attach(Hyperbeam, session)
   } catch (error) {
+    room.starting = false
     console.error("[party] no se pudo recuperar el vídeo", error)
     showStalled("Sin conexión")
   } finally {
@@ -1248,11 +1305,18 @@ async function reattach() {
 async function attach(Hyperbeam, session) {
   showLoading("Conectando con el vídeo…")
 
-  room.hb = await Hyperbeam(els.mount, session.embedUrl, {
+  const version = ++streamVersion
+  streamUrl = session.embedUrl
+  room.starting = true
+  const hb = await Hyperbeam(els.mount, session.embedUrl, {
     volume: state.muted ? 0 : state.volume,
     // We forward keys ourselves so typing in the chat never leaks into the film.
     delegateKeyboard: true,
     onDisconnect: (event) => {
+      if (version !== streamVersion) return
+      streamVersion++
+      room.starting = false
+      clearTimeout(stallTimer)
       room.hb = null
       renderTopbar()
       renderControls()
@@ -1270,9 +1334,11 @@ async function attach(Hyperbeam, session) {
         )
         return
       }
-      showIdle("Se ha cerrado la conexión con el navegador compartido.")
+      showStalled("Recuperando el video…")
+      stallTimer = setTimeout(reattach, 1200)
     },
     onConnectionStateChange: ({ state: connection }) => {
+      if (version !== streamVersion) return
       room.connection = connection
       if (connection === "playing") {
         clearTimeout(stallTimer)
@@ -1312,6 +1378,11 @@ async function attach(Hyperbeam, session) {
     },
   })
 
+  if (version !== streamVersion) {
+    hb.destroy()
+    return
+  }
+  room.hb = hb
   // A guest watches: their clicks and keys never reach the shared browser.
   room.hb.disableInput = !canModerate()
   room.connection = "playing"
@@ -1401,13 +1472,13 @@ async function openSettings() {
     h("div.sheet__title", { text: "Ajustes de la sala" }),
     h("div.spinner"),
   ])
-  close()
-
   const [config, session] = await Promise.all([
     api.config().catch(() => null),
     api.getSession(room.code).catch(() => null),
   ])
 
+  close()
+  if (room.status === "closed") return
   sheet((dismiss) => {
     const nameField = h("input.field", {
       value: room.you?.name ?? state.name,
@@ -1439,6 +1510,15 @@ async function openSettings() {
 
     return [
       h("div.sheet__title", { text: "Ajustes de la sala" }),
+      navigator.wakeLock && h("label.sheet__toggle", null, "Mantener la pantalla encendida",
+        h("input", { type: "checkbox", checked: state.keepAwake, onChange: e => {
+          set({ keepAwake: e.target.checked })
+          refreshWakeLock()
+        } })),
+      h("button.btn", { dataset: { tone: "quiet" }, text: "Sincronizar ahora", onClick: () => {
+        room.socket.sync()
+        dismiss()
+      } }),
       h("div.sheet__text", { text: "Tu nombre en el chat" }),
       nameField,
       h("button.btn", {
@@ -1506,6 +1586,10 @@ async function openSettings() {
             },
           })
         : null,
+      h("button.btn", { text: "Salir de la sala", dataset: { tone: "quiet" }, onClick: () => {
+        room.socket.close()
+        location.replace("/")
+      } }),
       h("button.btn", { type: "button", dataset: { tone: "quiet" }, text: "Cerrar", onClick: dismiss }),
     ]
   })
@@ -1568,7 +1652,18 @@ for (const type of ["keydown", "keyup"]) {
   )
 }
 
+let wake = null
+async function refreshWakeLock() {
+  if (!state.keepAwake) return wake?.release().catch(() => {})
+  if (document.hidden || !navigator.wakeLock || room.status !== "connected" || (wake && !wake.released)) return
+  try {
+    wake = await navigator.wakeLock.request("screen")
+    if (!state.keepAwake || room.status === "closed") await wake.release()
+  } catch { toast({ title: "El dispositivo no permite mantener la pantalla activa" }) }
+}
+
 document.addEventListener("visibilitychange", () => {
+  refreshWakeLock()
   if (document.visibilityState !== "visible" || !room.hb) return
   // A backgrounded tab has its media suspended; nudge it, and if the nudge does
   // not take, rebuild the stream rather than leave a spinner up forever.
@@ -1658,9 +1753,22 @@ function handleRoomEvent(event) {
     case "status":
       room.status = event.status
       renderTopbar()
+      if (room.tab === "people") renderPanelBody()
+      break
+
+    case "replaced":
+      showBlocked("Sala abierta en otra pestaña", "Puedes continuar allí.")
       break
 
     case "welcome":
+      if (room.tab !== "chat" && room.messages.length) {
+        const last = room.messages.at(-1).id
+        const index = event.history?.findIndex(m => m.id === last) ?? -1
+        if (index >= 0) unread += event.history.slice(index + 1).filter(m => m.kind !== "system").length
+      }
+      room.status = "connected"
+      if (state.lastRoom !== event.code) set({ lastRoom: event.code })
+      refreshWakeLock()
       room.you = event.you
       room.viewers = event.viewers
       room.messages = event.history ?? []
@@ -1687,8 +1795,8 @@ function handleRoomEvent(event) {
       renderControls()
       renderPanel()
       // Someone opened the browser — or an app — before we arrived: join it.
-      if (event.session) join(event.session)
-      else renderActivityView()
+      if (room.hb) room.hb.disableInput = !canModerate()
+      syncScreen(event.session)
       break
 
     case "role":
@@ -1716,7 +1824,7 @@ function handleRoomEvent(event) {
 
     case "presence":
       room.viewers = event.viewers
-      room.ownerId = event.ownerId ?? room.ownerId
+      room.ownerId = event.ownerId ?? null
       room.locked = Boolean(event.locked)
       room.role = room.viewers.find((viewer) => viewer.id === room.you?.id)?.role ?? room.role
       if (room.hb) room.hb.disableInput = !canModerate()
@@ -1735,6 +1843,10 @@ function handleRoomEvent(event) {
       room.messages.push(event.message)
       if (room.messages.length > 200) room.messages.shift()
       if (room.tab === "chat") renderPanelBody()
+      else if (event.message.kind !== "system") {
+        unread++
+        els.panel.querySelector(".segmented button").textContent = `Chat · ${unread}`
+      }
       break
 
     case "effect":
@@ -1764,18 +1876,7 @@ function handleRoomEvent(event) {
       break
 
     case "session":
-      if (event.session) join(event.session)
-      else if (room.hb) {
-        try {
-          room.hb.destroy()
-        } catch {
-          /* already gone */
-        }
-        room.hb = null
-        renderTopbar()
-        renderControls()
-        showIdle("Se ha cerrado el navegador compartido.")
-      }
+      syncScreen(event.session)
       break
 
     case "kicked":
@@ -1875,7 +1976,16 @@ function showLobby({ notice, code = "" } = {}) {
   const codeField = h("input.field.field--code", {
     type: "text",
     placeholder: "CÓDIGO",
-    maxlength: "7",
+    "aria-label": "Código o enlace de sala",
+    onPaste: event => {
+      const value = event.clipboardData.getData("text").trim()
+      try {
+        const url = new URL(value)
+        if (url.origin !== location.origin || !/^\/[A-Za-z0-9]{6}\/?$/.test(url.pathname)) return
+        event.preventDefault()
+        codeField.value = normalizeCode(url.pathname)
+      } catch {}
+    },
     value: code,
     autocapitalize: "characters",
     autocomplete: "off",
@@ -1986,9 +2096,9 @@ function showLobby({ notice, code = "" } = {}) {
         "header.landing__hero",
         null,
         h("div.lobby__mark", { html: icon("play", { size: 26 }) }),
-        h("h1.landing__title", { text: "Watch Party" }),
+        h("h1.landing__title", { text: code ? "Sala " + code : "Watch Party" }),
         h("p.landing__tagline", {
-          text: "Un solo navegador para toda la sala. Pon una película y la veis a la vez, en la misma pantalla y al mismo segundo.",
+          text: "Elige una película, invita a tus amigos y véanla juntos.",
         }),
       ),
       h(
@@ -1997,16 +2107,18 @@ function showLobby({ notice, code = "" } = {}) {
         h(
           "section.lobby__card",
           null,
-          h("h2.card__title", { text: "Empieza aquí" }),
+          h("h2.card__title", { text: code ? "Te invitaron a una sala" : "Tu sala" }),
           h("label.field-label", { text: "Tu nombre", for: "landingName" }),
           nameField,
-          createButton,
-          h("div.lobby__or", null, h("span", { text: "o entra con un código" })),
+          !code && createButton,
+          !code && h("div.lobby__or", null, h("span", { text: "o pega un código o enlace" })),
           h("div.lobby__join", null, codeField, joinButton),
           message,
-          room.config && !room.config.configured
-            ? h("p.lobby__error", { text: room.config.error })
-            : null,
+          code && h("a.back-link", { href: "/", text: "Volver al inicio" }),
+          !code && state.lastRoom && h("button.resume", {
+            text: "Volver a la sala " + state.lastRoom,
+            onClick: () => { codeField.value = state.lastRoom; joinButton.click() },
+          }),
         ),
         h(
           "section.lobby__card.rooms",
@@ -2018,7 +2130,7 @@ function showLobby({ notice, code = "" } = {}) {
             roomsCount,
           ),
           h("p.rooms__note", {
-            text: "Salas con gente dentro que no están en privado. Las cerradas siguen funcionando con su código.",
+            text: "Únete a una sala pública en curso.",
           }),
           roomsList,
         ),
@@ -2026,6 +2138,10 @@ function showLobby({ notice, code = "" } = {}) {
     ),
   )
 
+  if (code) {
+    joinButton.dataset.tone = "primary"
+    nameField.addEventListener("keydown", e => { if (e.key === "Enter") joinButton.click() })
+  }
   nameField.id = "landingName"
   renderOpenRooms(roomsList, [], pickRoom)
   loadRooms()
@@ -2037,7 +2153,7 @@ function showLobby({ notice, code = "" } = {}) {
     if (!document.hidden && !els.lobby.hidden) loadRooms()
   }, 5000)
 
-  setTimeout(() => (state.name ? codeField : nameField).focus({ preventScroll: true }), 80)
+  if (matchMedia("(pointer: fine)").matches) setTimeout(() => (state.name ? codeField : nameField).focus({ preventScroll: true }), 80)
 }
 
 /* --------------------------------------------------------------------------
