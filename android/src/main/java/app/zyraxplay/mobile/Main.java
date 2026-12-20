@@ -278,11 +278,13 @@ public class Main extends Activity {
   if(role.equals("owner"))fill(l,action(locked?"Desbloquear sala":"Bloquear nuevas entradas",PURPLE,()->{send("type","lock","locked",!locked);d.dismiss();}),-2);
  }
  void settings(){
-  String[] labels={"Filtrar anuncios conocidos","Usar vista iPad en plataformas"};
-  new AlertDialog.Builder(this).setTitle("Ajustes de reproducción").setMultiChoiceItems(labels,new boolean[]{block,prefs.getBoolean("tablet",true)},(d,i,on)->{
+  boolean previousBlock=block,previousTablet=prefs.getBoolean("tablet",true);
+  String[] labels={"Filtrar anuncios conocidos","Usar vista iPad en plataformas","Seguir desplazamiento del líder"};
+  new AlertDialog.Builder(this).setTitle("Ajustes de reproducción").setMultiChoiceItems(labels,new boolean[]{block,prefs.getBoolean("tablet",true),follows()},(d,i,on)->{
+   if(i==2){prefs.edit().putBoolean("followScroll",on).apply();appliedView=-1;if(on)receiveView();return;}
    if(i==0)block=on;
    prefs.edit().putBoolean(i==0?"filter":"tablet",on).apply();
-  }).setPositiveButton("Guardar",(d,i)->{if(web!=null){web.getSettings().setUserAgentString(prefs.getBoolean("tablet",true)?IPAD:WebSettings.getDefaultUserAgent(this));web.reload();}}).show();
+  }).setPositiveButton("Guardar",(d,i)->{if(web!=null&&(previousBlock!=block||previousTablet!=prefs.getBoolean("tablet",true))){web.getSettings().setUserAgentString(prefs.getBoolean("tablet",true)?IPAD:WebSettings.getDefaultUserAgent(this));web.reload();}}).show();
  }
  void diagnostics(){
   String address=web==null?null:web.getUrl();
@@ -299,7 +301,7 @@ public class Main extends Activity {
   for(String arg:u.getQueryParameterNames())if(arg.matches("[a-zA-Z_]{1,24}"))params.add(arg+"=…");
   if(params.length()>0)pattern.append('?').append(params);
   if(u.getFragment()!=null)pattern.append("#…");
-  String report=label(app)+" · 3.3\n"+pattern+"\n"+(pagePath(address)==null?"Sin ruta reconocida":"Ruta reconocida")+" · "+caption.getText()+"\nMarcos de vídeo: "+(embeddedSupport?"activos":"no disponibles");
+  String report=label(app)+" · 3.4\n"+pattern+"\n"+(pagePath(address)==null?"Sin ruta reconocida":"Ruta reconocida")+" · "+caption.getText()+"\nMarcos de vídeo: "+(embeddedSupport?"activos":"no disponibles")+"\nDesplazamiento: "+(host()?(viewSent>0?"enviado":"en espera"):!follows()?"desactivado":appliedView>=0?"recibido":"en espera");
   new AlertDialog.Builder(this).setTitle("Diagnóstico de sincronización").setMessage(report)
    .setPositiveButton("Copiar",(d,i)->{
     ((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("ZyraxPlay",report));
@@ -542,24 +544,71 @@ public class Main extends Activity {
  String canonicalAddress="",canonicalPath="";
  long lastSignal,lastProbe,oneWay;
  boolean again;
+ String viewportCode;
+ int pendingView=-1,appliedView=-1;
+ long viewSent;
+ String viewKey="";
+ boolean follows(){return prefs.getBoolean("followScroll",true);}
+ boolean publicViewport(){
+  if(web==null||wire==null||solo||!wire.joined||!resumed||!outgoing.isEmpty()||!sharedKey.startsWith(app+":"))return false;
+  String url=web.getUrl();
+  if(url==null||!valid(Uri.parse(url),app)||privatePage(url))return false;
+  Uri u=Uri.parse(url);
+  if(u.getPath()==null||u.getPath().matches("(?i).*/(cart|pago|pagos|perfil|registro|cuenta|checkout|security|payment|paymentmethod|recuperar|billing|password|oauth|settings|login|signin|signup|account|myaccount|profiles?|verify|auth|register|wallet|mensajes|messages|admin|paymentsettings)([./_-].*)?"))return false;
+  String path=pagePath(url);
+  return path==null?sharedKey.equals(app+":"):sharedKey.equals(app+":"+path);
+ }
+ final Runnable sendView=()->{
+  int value=pendingView;pendingView=-1;
+  if(value<0||!host()||!viewKey.equals(sharedKey)||!publicViewport())return;
+  if(wire.scroll(app,sharedKey.substring(app.length()+1),value))viewSent=now();
+ };
+ void scrolled(String data){
+  if(!host()||data.length()>15||!publicViewport())return;
+  try{
+   int n=Integer.parseInt(data.substring(5));
+   if(n<0||n>=(1<<28))return;
+   boolean scheduled=pendingView>=0;pendingView=n;viewKey=sharedKey;
+   if(!scheduled)ui.postDelayed(sendView,Math.max(0,65-(now()-viewSent)));
+  }catch(NumberFormatException ignored){}
+ }
+ void receiveView(){
+  if(host()||!follows()||signalPort==null||activity==null)return;
+  int n=Watch.viewport(activity);
+  if(n<0||n==appliedView||!publicViewport())return;
+  appliedView=n;
+  web.evaluateJavascript("window.__zpView?.("+n+")",null);
+ }
+ void resetView(){
+  ui.removeCallbacks(sendView);pendingView=-1;appliedView=-1;viewKey="";viewSent=0;
+ }
  void stopSignals(){
+  resetView();
   if(signalPort!=null){signalPort.close();signalPort=null;}
   canonicalAddress="";canonicalPath="";again=false;
  }
- static final String SIGNALS="(()=>{if(window.__zpHooks)return;window.__zpHooks=true;let port,last=0;const wake=()=>{if(!port||performance.now()-last<16)return;last=performance.now();port.postMessage('sample')};window.addEventListener('message',e=>{if(e.data==='zyrax-watch'&&e.ports.length===1){port=e.ports[0];wake()}});for(const name of ['playing','pause','seeked','ended','loadedmetadata','durationchange'])document.addEventListener(name,wake,true);for(const name of ['popstate','hashchange','pageshow','zyrax-media'])window.addEventListener(name,wake);if(window.navigation)navigation.addEventListener('currententrychange',wake)})()";
+ static final String SIGNALS="(()=>{if(window.__zpHooks)return;window.__zpHooks=true;let port,last=0;window.addEventListener('zyrax-scroll',e=>{if(port&&Number.isInteger(e.detail))port.postMessage('view:'+e.detail)});const wake=()=>{if(!port||performance.now()-last<16)return;last=performance.now();port.postMessage('sample')};window.addEventListener('message',e=>{if(e.data==='zyrax-watch'&&e.ports.length===1){port=e.ports[0];wake()}});for(const name of ['playing','pause','seeked','ended','loadedmetadata','durationchange'])document.addEventListener(name,wake,true);for(const name of ['popstate','hashchange','pageshow','zyrax-media'])window.addEventListener(name,wake);if(window.navigation)navigation.addEventListener('currententrychange',wake)})()";
  static final String CANONICAL="(()=>{for(const el of document.querySelectorAll('link[rel=canonical],meta[property=\"og:url\"],meta[name=\"twitter:url\"]')){try{const u=new URL(el.href||el.content,location.href);if(u.origin===location.origin&&u.href!==location.href)return u.href}catch(e){}}return null})()";
  void installSignals(WebView v,String address){
   if(v!=web||address==null||!valid(Uri.parse(address),app)||privatePage(address))return;
   stopSignals();
-  v.evaluateJavascript(SIGNALS,ignored->{
+  if(viewportCode==null){
+   try(Scanner sc=new Scanner(getAssets().open("viewport.js"),"UTF-8")){viewportCode=sc.useDelimiter("\\A").next();}
+   catch(IOException ex){viewportCode="";}
+  }
+  v.evaluateJavascript(viewportCode+";"+SIGNALS,ignored->{
    if(v!=web||!address.equals(v.getUrl())||signalPort!=null)return;
    WebMessagePort[] ports=v.createWebMessageChannel();signalPort=ports[0];
    signalPort.setWebMessageCallback(new WebMessagePort.WebMessageCallback(){
     @Override public void onMessage(WebMessagePort port,WebMessage message){
-     if(port!=signalPort||v!=web||!"sample".equals(message.getData())||now()-lastSignal<25)return;
+     if(ports[0]!=signalPort||v!=web)return;
+     String data=message.getData();
+     if(data!=null&&data.startsWith("view:")){scrolled(data);return;}
+     if(!"sample".equals(data)||now()-lastSignal<25)return;
      lastSignal=now();wakePlayer();
     }
    });
+   receiveView();
    v.postWebMessage(new WebMessage("zyrax-watch",new WebMessagePort[]{ports[1]}),Uri.parse("https://"+Uri.parse(address).getHost()));
   });
  }
@@ -610,6 +659,7 @@ public class Main extends Activity {
  final Runnable commitActivity=()->{sync(queued);wakePlayer();};
  long now(){return SystemClock.elapsedRealtime();}
  void resetWatch(){
+  resetView();
   outgoing="";lastReport=0;apply=false;loading=false;queued=null;ui.removeCallbacks(commitActivity);
  }
  void follow(){
@@ -618,7 +668,7 @@ public class Main extends Activity {
  }
  void publish(){
   if(web==null){if(host())catalog();else follow();return;}
-  if(!host()){follow();return;}
+  if(!host()){appliedView=-1;follow();return;}
   lastReport=0;outgoing="";sample(true);
  }
  double clock(){
@@ -640,6 +690,7 @@ public class Main extends Activity {
   activity=next;received=now()-oneWay;
   if(solo&&web==null){caption.setText("Unirme");return;}
   if(changed||web==null){
+   resetView();
    if(web==null||!app.equals(k)||(!sent&&!path.equals(pagePath(web.getUrl())))){
     if(web!=null&&app.equals(k)&&!path.isEmpty()&&privatePage(web.getUrl())){
      caption.setText("Unirme");return;
@@ -651,6 +702,7 @@ public class Main extends Activity {
    startAttempts=0;lastStart=0;sharedKey=key;caption.setText(host()?"Tú controlas":"Siguiendo");
    apply=!sent;
   }
+  receiveView();
  }
  boolean privatePage(String url){
   if(url==null)return false;
@@ -669,7 +721,15 @@ public class Main extends Activity {
   WebView w=web;
   w.evaluateJavascript(VIDEO+"if(!v)return false;if(v.paused)v.play().catch(()=>{});else v.pause();return true})()",r->{
    if(web!=w)return;
-   if(!"true".equals(r))toast("Toca ▶ directamente en el vídeo para iniciarlo.");
+   if(!"true".equals(r)){
+    if(activity!=null&&publicViewport()&&!sharedKey.endsWith(":")){
+     boolean start=!activity.optBoolean("playing");
+     if(wire.updateTime(app,sharedKey.substring(app.length()+1),clock(),start)){
+      caption.setText(start?"Inicio enviado":"Pausa enviada");
+      toast("Orden enviada. Toca también el reproductor si no responde.");
+     }
+    }else toast("Toca ▶ directamente en el vídeo para iniciarlo.");
+   }
    else wakePlayer();
   });
  }
@@ -682,6 +742,7 @@ public class Main extends Activity {
  }};
  void sample(boolean force){
   if(!resumed||web==null||wire==null||!wire.joined||solo||activity==null||loading)return;
+  receiveView();
   WebView w=web;
   String address=w.getUrl();
   if(address==null||!valid(Uri.parse(address),app)||privatePage(address)){caption.setText("Acceso privado");return;}
@@ -715,7 +776,7 @@ public class Main extends Activity {
    if(web!=w||wire==null||!wire.joined||!resumed||!expected.equals(sharedKey)||!address.equals(w.getUrl()))return;
    if(raw==null||"null".equals(raw)){
     play.setText("▶ Ⅱ");getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-    if(now()-noVideoSince>4500)caption.setText(path==null?(sharedKey.endsWith(":")?"Sin vídeo":"Ruta no detectada"):"Solo página");
+    if(now()-noVideoSince>4500)caption.setText(path==null?(sharedKey.endsWith(":")?"En sala":"Ruta no detectada"):!host()&&activity.optBoolean("playing")?"Toca ▶ en vídeo":"Solo página");
     if(force)toast("No hay un vídeo accesible en esta página");return;
    }
    try{

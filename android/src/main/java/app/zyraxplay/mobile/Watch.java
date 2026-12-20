@@ -109,6 +109,26 @@ final class Watch {
   for(int i=0;i<path.length();i+=2)out.append((char)(0x4000+128*path.charAt(i)+(i+1<path.length()?path.charAt(i+1):0)));
   return out.toString();
  }
+ // Keep the route and the view together for late joiners on older hubs.
+ static String withView(String key,String path,int value){
+  if(value<0||value>=1<<28||url(key,path)==null||path.length()>150)return null;
+  StringBuilder t=new StringBuilder("Z4");
+  t.append((char)('A'+Arrays.asList(ids).indexOf(key)));
+  t.append((char)(0x4000+(value>>>14))).append((char)(0x4000+(value&16383)));
+  for(int i=0;i<path.length();i+=2)t.append((char)(0x4000+128*path.charAt(i)+(i+1<path.length()?path.charAt(i+1):0)));
+  return t.toString();
+ }
+ static int viewport(JSONObject a){
+  if(a==null)return -1;
+  String t=a.optString("title");
+  int value=a.optInt("viewport",-1);
+  if(t.startsWith("Z4")&&t.length()>=5){
+   int hi=t.charAt(3)-0x4000,lo=t.charAt(4)-0x4000;
+   if(hi<0||hi>=16384||lo<0||lo>=16384)return -1;
+   value=hi*16384+lo;
+  }
+  return value>=0&&value<(1<<28)?value:-1;
+ }
  static String[] read(JSONObject a){
   if(a==null)return null;
   String kind=a.optString("kind"),t=a.optString("title");
@@ -116,6 +136,19 @@ final class Watch {
   if(kind.equals("youtube"))return new String[]{"youtube","/watch?v="+a.optString("videoId")};
   if(kind.equals("twitch"))return new String[]{"twitch","/"+a.optString("channel")};
   if(!kind.equals("netflix"))return null;
+  if(t.startsWith("Z4")){
+   if(t.length()<5||t.length()>80||viewport(a)<0)return null;
+   int index=t.charAt(2)-'A';
+   if(index<0||index>=ids.length)return null;
+   StringBuilder path=new StringBuilder();
+   for(int j=5;j<t.length();j++){
+    int n=t.charAt(j)-0x4000;if(n<0||n>16383)return null;
+    path.append((char)(n/128));if(n%128!=0)path.append((char)(n%128));
+   }
+   String key=ids[index],raw=path.toString();
+   if(!t.equals(withView(key,raw,viewport(a))))return null;
+   return new String[]{key,raw};
+  }
   if(!t.startsWith("ZP3")){String p=route("netflix",t);return new String[]{"netflix",p==null?"":p};}
   if(t.length()<5||t.length()>80)return null;
   int i=t.charAt(3)-'A';if(i<0||i>=ids.length)return null;

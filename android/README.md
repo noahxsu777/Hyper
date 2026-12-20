@@ -21,3 +21,11 @@ La app usa AndroidX WebKit para instalar el controlador de vídeo en los documen
 La opción Diagnóstico de sincronización indica si está disponible el controlador de marcos. La compatibilidad depende del proveedor del vídeo, de sus permisos de reproducción y de la versión de WebView.
 
 Las pruebas de navegador en smoke/ requieren Playwright con Chromium. Desde android ejecuta `node smoke/frames.cjs prueba.webm` y `node smoke/cover.cjs prueba.webm` con un vídeo WebM local de al menos 20 segundos. Se simulan dos orígenes incrustados y un reproductor que crea el vídeo al pulsar su portada.
+
+### Android 3.4
+
+Actualiza ambos teléfonos. En Ajustes, «Seguir desplazamiento del líder» viene activado. Se comparte la posición proporcional de la página o del panel desplazable más reciente. Dos catálogos personalizados pueden tener contenido diferente. El diagnóstico indica el envío o la recepción de la posición. El chat y los formularios quedan fuera del seguimiento.
+
+La sala usa el evento viewport cuando el servidor anuncia nativeWatch. Con el protocolo anterior se codifican la ruta y la posición en el campo de título sin cambiar el reloj de reproducción. Los clientes antiguos no interpretan el formato Z4. Se conserva el reproductor activo al desplazar la página y se reintenta la conexión de los marcos HTTPS. Si el proveedor exige un toque local, pulsa el vídeo en ese dispositivo.
+
+Desde android ejecuta `node smoke/viewport.cjs` para probar dos tamaños de pantalla y un panel anidado.

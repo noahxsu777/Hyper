@@ -42,10 +42,18 @@ public class Check {
     JSONObject current=get(bb,"welcome").getJSONObject("activity");
     assert !current.getBoolean("playing")&&current.getDouble("position")==32.5;
     assert Arrays.equals(Watch.read(current),new String[]{key,path});
+    int view=(1<<28)-1-i;
+    assert a.scroll(key,path,view);
+    JSONObject sc=get(bb,"activity").getJSONObject("activity");
+    assert Watch.viewport(sc)==view:sc;
+    assert Arrays.equals(Watch.read(sc),new String[]{key,path}):sc;
+    assert !sc.getBoolean("playing")&&sc.getDouble("position")==32.5;
+    assert !b.scroll(key,path,-1);
+    if(b.nativeWatch){assert b.scroll(key,path,0);get(bb,"app-denied");}
     if(i==4){
       b.close(false);b.connect();
       JSONObject state=get(bb,"welcome").getJSONObject("activity");
-      assert state.getDouble("position")==32.5&&Watch.read(state)[1].equals(path);
+      assert Watch.viewport(state)==view;assert state.getDouble("position")==32.5&&Watch.read(state)[1].equals(path);
       String newer=path+"3";
       assert a.select(key,newer,0,true,false);receive(bb,key,newer,true,0);
     }

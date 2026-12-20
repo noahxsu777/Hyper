@@ -489,7 +489,7 @@ class Room {
     if (!a) return null
     switch (a.kind) {
       case "webview":
-        return {kind:a.kind,service:a.service,path:a.path,playing:a.playing,position:this.livePosition()}
+        return {kind:a.kind,service:a.service,path:a.path,viewport:a.viewport,playing:a.playing,position:this.livePosition()}
       case "youtube":
         return { kind: "youtube", videoId: a.videoId, playing: a.playing, position: this.livePosition() }
       case "twitch":
@@ -578,6 +578,13 @@ class Room {
     if (a?.kind === "webview" && viewer.clientId !== this.ownerClientId)
       return this.deny(viewer.socket,"Solo el líder controla la reproducción.")
     switch (payload.action) {
+      case "viewport": {
+        const {service,path,viewport}=payload
+        if (a?.kind!=="webview" || viewer.clientId!==this.ownerClientId || a.service!==service || a.path!==path ||
+            !Number.isInteger(viewport) || viewport<0 || viewport>=268435456 || viewport===a.viewport) return
+        this.setActivity({...a,viewport})
+        return
+      }
       case "webview": {
         if (viewer.clientId !== this.ownerClientId) return this.deny(viewer.socket,"Solo el líder puede elegir el vídeo.")
         if (this.session) return this.deny(viewer.socket,"Cierra antes el navegador compartido.")
@@ -588,7 +595,8 @@ class Room {
             path.includes("..") || path.includes("//") || /\/(login|logout|account|oauth|password|signup|auth|profile|checkout)(?:[/?]|$)/i.test(path))) ||
             typeof playing !== "boolean" || !Number.isFinite(position) || position<0 || position>604800)
           return this.deny(viewer.socket,"No se puede compartir esta página.")
-        this.setActivity({kind:"webview",service,path,playing,position,at:Date.now()})
+        const viewport=a?.service===service && a?.path===path ? a.viewport : undefined
+        this.setActivity({kind:"webview",service,path,playing,position,viewport,at:Date.now()})
         return
       }
       /* What is on the screen is the moderators' call, same as the film. */
