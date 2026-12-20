@@ -89,3 +89,23 @@ test("12 hour cutoff survives snapshots and retains more than 120 messages", () 
     copy.close()
   }
 })
+
+test("restart keeps playback and pause state but never reopens a closed app", () => {
+  const hub = createRoomHub(createServer())
+  const copy = createRoomHub(createServer())
+  try {
+    const paused = hub.createRoom(), live = hub.createRoom(), closed = hub.createRoom(), playing = hub.createRoom()
+    paused.setActivity({kind:"youtube",videoId:"dQw4w9WgXcQ",playing:false,position:123.5,at:Date.now()})
+    playing.setActivity({...paused.activity,playing:true,at:Date.now()-3000})
+    live.setActivity({kind:"twitch",channel:"ibai"})
+    closed.setActivity(paused.activity)
+    closed.setActivity(null)
+    copy.restore(JSON.parse(JSON.stringify(hub.serialize())))
+    assert.deepEqual(copy.getRoom(paused.code).publicActivity(),paused.publicActivity())
+    assert.deepEqual(copy.getRoom(live.code).publicActivity(),live.publicActivity())
+    assert.equal(copy.getRoom(closed.code).publicActivity(),null)
+    const video = copy.getRoom(playing.code).publicActivity()
+    assert.equal(video.playing,true)
+    assert.ok(video.position >= 126.5)
+  } finally { hub.close(); copy.close() }
+})

@@ -231,6 +231,9 @@ export function openAppsGallery() {
  * and Twitch keep a stable root, because re-inserting an iframe reloads it.
  */
 let view = null
+export function currentVideo() {
+  return view?.snapshot?.() ?? null
+}
 let intro, introTimer
 
 export function cancelIntro() {
@@ -537,6 +540,12 @@ function youtubeView() {
 
   return {
     root,
+    snapshot() {
+      if (!synced.videoId) return null
+      const actual = ready && playerId === synced.videoId && !scrubbing ? player.getCurrentTime?.() : null
+      return {kind:"youtube",videoId:synced.videoId,playing:synced.playing,
+        position:Number.isFinite(actual) && actual > 0 ? actual : localPosition()}
+    },
     update(activity) {
       const changed = activity.videoId !== synced.videoId
       synced = {

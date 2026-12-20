@@ -352,6 +352,7 @@ class Room {
       role: this.roleOf(clientId),
       token: viewer.token,
       protocol: 2,
+      playbackRecovery: true,
       serverTime: Date.now(),
       history: this.pruneHistory().slice(-PAGE_SIZE),
       hasEarlier: this.history.length > PAGE_SIZE,
@@ -578,10 +579,13 @@ class Room {
         if (this.session) {
           return this.deny(viewer.socket, "Cierra el navegador compartido para usar las apps.")
         }
+        if (payload.recover && a) return this.welcome(viewer)
         const app = String(payload.app)
         if (app === "youtube") {
           const videoId = ytVideoId(payload.video)
-          this.setActivity({ kind: "youtube", videoId, playing: Boolean(videoId), position: 0, at: Date.now() })
+          const position = payload.recover ? Math.min(86400,Math.max(0,Number(payload.position)||0)) : 0
+          const playing = Boolean(videoId) && (!payload.recover || payload.playing === true)
+          this.setActivity({kind:"youtube",videoId,playing,position,at:Date.now()})
         } else if (app === "twitch") {
           this.setActivity({ kind: "twitch", channel: twitchChannel(payload.channel) })
         } else if (app === "netflix") {
@@ -1121,6 +1125,8 @@ export function createRoomHub(
       banned: [...room.banned],
       locked: room.locked,
       session: room.session,
+      playback: ["youtube","twitch"].includes(room.activity?.kind) ? room.publicActivity() : null,
+      savedAt: Date.now(),
       emptySince: room.emptySince ?? Date.now(),
     }))
   }
@@ -1140,6 +1146,15 @@ export function createRoomHub(
       room.banned = new Set(entry.banned ?? [])
       room.locked = Boolean(entry.locked)
       room.session = entry.session ?? null
+      const media = entry.playback
+      if (!room.session && media && Date.now() - entry.savedAt < ttl) {
+        if (media.kind === "youtube" && ytVideoId(media.videoId)) {
+          room.activity = {kind:"youtube",videoId:ytVideoId(media.videoId),playing:media.playing === true,
+            position:Math.min(86400,Math.max(0,Number(media.position)||0)),at:Date.now()}
+        } else if (media.kind === "twitch" && twitchChannel(media.channel)) {
+          room.activity = {kind:"twitch",channel:twitchChannel(media.channel)}
+        }
+      }
       room.emptySince = Number(entry.emptySince) || Date.now()
 
       // A restored room wakes up empty, so it gets the clocks an emptied room

@@ -14,7 +14,7 @@ import { api, normalizeCode, prettyHost, setRoomToken, toUrl } from "./core/api.
 import { mergeHistory, readRecent, recent, saveRecent, setClock } from "./core/history.js"
 import { connectParty } from "./core/party.js"
 import { colourFor, initialsFor, set, state } from "./core/store.js"
-import { initApps, openVideoSheet, launchApp, cancelIntro, openAppsGallery, renderActivity, setAppVolume, showCue } from "./apps.js"
+import { initApps, currentVideo, openVideoSheet, launchApp, cancelIntro, openAppsGallery, renderActivity, setAppVolume, showCue } from "./apps.js"
 
 /* --------------------------------------------------------------------------
    Where films live. The DRM ones are flagged honestly further down.
@@ -273,7 +273,7 @@ function renderTopbar() {
       "aria-label": "Volver al inicio", html: icon("chevron-left", {size: 21}),
       onClick: () => sheet(close => [
         h("h2.sheet__title", { text: "¿Salir de la sala?" }),
-        h("button.btn", { text: "Salir", onClick: () => { room.socket.close(); location.replace("/") } }),
+        h("button.btn", { text: "Salir", onClick: leavePlayback }),
         h("button.btn", { text: "Cancelar", dataset: { tone: "quiet" }, onClick: close })
       ])
     }),
@@ -1458,6 +1458,7 @@ function buildMessage(message) {
 
 /** A dead end: kicked, refused, or a room that no longer exists. */
 function showBlocked(title, text) {
+  rememberPlayback(null)
   detachStream()
   room.status = "closed"
   if (room.code) saveRecent(room.code, [])
@@ -1592,6 +1593,7 @@ async function join(session) {
 let streamVersion = 0
 let streamUrl = null
 function detachStream() {
+  unlistedStream = false
   hideSplash()
   leaveSolo()
   streamVersion++
@@ -1678,9 +1680,12 @@ async function reattach() {
 
   try {
     const version = streamVersion
-    const session = await api.getSession(room.code)
+    const session = await api.getSession(room.code) ||
+      (unlistedStream && streamUrl ? {embedUrl:streamUrl} : null)
     if (version !== streamVersion || (room.hb && streamPlaying)) return
+    const recoveringLocal = unlistedStream && session?.embedUrl === streamUrl
     detachStream()
+    unlistedStream = recoveringLocal
     if (!session) {
       renderTopbar()
       renderControls()
@@ -1730,7 +1735,9 @@ async function attach(Hyperbeam, session) {
       // se la quitamos, el siguiente intento se conecta a una URL que ya no
       // lleva a ninguna parte y la sala se queda dando vueltas.
       if (event?.type === "inactive" || event?.type === "absolute") {
-        forgetDeadSession()
+        if (!unlistedStream) forgetDeadSession()
+        unlistedStream = false
+        streamUrl = null
         showIdle(
           event.type === "absolute"
             ? "La sesión llegó a su duración máxima. Vuelve a abrirla para seguir."
@@ -2047,8 +2054,7 @@ async function openSettings() {
           })
         : null,
       h("button.btn", { text: "Salir de la sala", dataset: { tone: "quiet" }, onClick: () => {
-        room.socket.close()
-        location.replace("/")
+        leavePlayback()
       } }),
       h("button.btn", { type: "button", dataset: { tone: "quiet" }, text: "Cerrar", onClick: dismiss }),
     ]
@@ -2210,13 +2216,78 @@ window.addEventListener("keydown", (event) => {
    Everything the room tells us
    -------------------------------------------------------------------------- */
 
+// A room can be recreated while its player is still running. Never store an
+// embed URL, login, token or navigation history in a playback checkpoint.
+const resumeKey = code => "zyrax:playback:" + code
+let localCheckpoint = null
+let fallbackRestore = null
+let unlistedStream = false
+
+function rememberPlayback(media) {
+  if (!room.code) return
+  const now = Date.now()
+  const code = room.code
+  localCheckpoint = null
+  if (media?.kind === "youtube" && /^[\w-]{11}$/.test(media.videoId || "")) {
+    localCheckpoint = {code,at:now,kind:"youtube",videoId:media.videoId,
+      playing:!!media.playing,position:Math.max(0,Number(media.position)||0)}
+  } else if (media?.kind === "twitch" && /^[a-z0-9_]{3,25}$/i.test(media.channel || "")) {
+    localCheckpoint = {code,at:now,kind:"twitch",channel:media.channel}
+  }
+  try {
+    if (localCheckpoint) sessionStorage.setItem(resumeKey(code),JSON.stringify(localCheckpoint))
+    else sessionStorage.removeItem(resumeKey(code))
+  } catch {}
+}
+
+function checkpointPlayer() {
+  if (room.status === "closed" || !localCheckpoint) return
+  const video = currentVideo()
+  if (video?.videoId === localCheckpoint.videoId && video) rememberPlayback(video)
+  else if (room.activity?.kind === "twitch") rememberPlayback(room.activity)
+}
+window.addEventListener("pagehide", checkpointPlayer)
+document.addEventListener("visibilitychange", () => { if (document.hidden) checkpointPlayer() })
+setInterval(checkpointPlayer, 5000)
+
+function recoverPlayback(event) {
+  if (!event.revived || !isOwner() || event.activity || event.session || streamUrl || room.starting) return null
+  let saved = localCheckpoint
+  try { saved ??= JSON.parse(sessionStorage.getItem(resumeKey(room.code))) } catch {}
+  if (!saved || saved.code !== room.code || Date.now() - saved.at > 30*60*1000) return null
+  const media = currentVideo() || saved
+  if (media.kind === "twitch" && /^[a-z0-9_]{3,25}$/i.test(media.channel || "")) {
+    room.socket.app({action:"open",app:"twitch",channel:media.channel,recover:true})
+    return media
+  }
+  if (media.kind !== "youtube" || !/^[\w-]{11}$/.test(media.videoId || "")) return null
+  const position = Math.min(86400,Math.max(0,Number(media.position)||0))
+  const playing = !!media.playing
+  room.socket.app({action:"open",app:"youtube",video:media.videoId,recover:true,position,playing})
+  if (!event.playbackRecovery) {
+    // Older hubs acknowledge open, then pause and seek separately. Do not
+    // rewind the live iframe to zero while those acknowledgements arrive.
+    fallbackRestore = {id:media.videoId, skip:playing ? 1 : 2, until:Date.now()+3000}
+    if (!playing) room.socket.app({action:"pause"})
+    room.socket.app({action:"seek",position})
+  }
+  return {...media,position,playing}
+}
+
+function leavePlayback() {
+  room.status = "closed"
+  rememberPlayback(null)
+  room.socket.close()
+  location.replace("/")
+}
+
 function handleRoomEvent(event) {
   switch (event.type) {
     case "status":
       room.status = event.status
       room.token = null
       setRoomToken(null)
-      if (!room.hb && !room.starting) showIdle()
+      if (!room.hb && !room.starting && !room.activity && !streamUrl) showIdle()
       renderTopbar()
       if (room.tab === "people") renderPanelBody()
       break
@@ -2261,22 +2332,21 @@ function handleRoomEvent(event) {
       setRoomToken(event.token)
       window.dispatchEvent(new Event("room-synced"))
       if (event.audio) room.audio = event.audio
-      room.activity = event.activity ?? null
-      // The server had forgotten this room and brought it back for us.
-      if (event.revived) {
-        toast({
-          title: "Sala recuperada",
-          text: "El servidor la había olvidado; se ha vuelto a abrir con el mismo código.",
-          glyph: "reload",
-          duration: 5000,
-        })
+      fallbackRestore = null
+      const restored = recoverPlayback(event)
+      const keepStream = (event.revived || unlistedStream) && streamUrl && !event.session && !event.activity
+      unlistedStream = Boolean(keepStream)
+      room.activity = event.activity ?? restored
+      rememberPlayback(room.activity)
+      if (event.revived && !restored && !keepStream) {
+        toast({title:"Sala recuperada",glyph:"reload",duration:2200})
       }
       renderTopbar()
       renderControls()
       renderPanel()
       // Someone opened the browser — or an app — before we arrived: join it.
       if (room.hb) { room.hb.disableInput = !canModerate(); fitToScreen() }
-      syncScreen(event.session)
+      if (!keepStream) syncScreen(event.session)
       break
 
     case "role":
@@ -2299,7 +2369,7 @@ function handleRoomEvent(event) {
       renderTopbar()
       renderControls()
       renderPanel()
-      if (!room.hb && !room.starting) showIdle()
+      if (!room.hb && !room.starting && !room.activity && !streamUrl) showIdle()
       break
 
     case "presence":
@@ -2311,7 +2381,7 @@ function handleRoomEvent(event) {
       renderTopbar()
       renderControls()
       renderPanel()
-      if (!room.hb && !room.starting) showIdle()
+      if (!room.hb && !room.starting && !room.activity && !streamUrl) showIdle()
       break
 
     case "you":
@@ -2341,6 +2411,11 @@ function handleRoomEvent(event) {
       break
 
     case "activity":
+      if (fallbackRestore && Date.now() < fallbackRestore.until &&
+          event.activity?.videoId === fallbackRestore.id && fallbackRestore.skip-- > 0) break
+      fallbackRestore = null
+      if (event.activity && unlistedStream) detachStream()
+      rememberPlayback(event.activity)
       if (!event.activity && !room.starting && els.app.dataset.fullscreen === "true") toggleFullscreen()
       room.activity = event.activity
       renderActivityView()
@@ -2365,6 +2440,8 @@ function handleRoomEvent(event) {
       break
 
     case "session":
+      if (event.session) rememberPlayback(null)
+      unlistedStream = false
       syncScreen(event.session)
       break
 
