@@ -230,3 +230,21 @@ button:active:not(:disabled) { transform:scale(.97) }
 .app[data-live=true] .float-menu,.app[data-live=true] .controls,.app[data-live=true] .composer {backdrop-filter:none;-webkit-backdrop-filter:none}
 .app[data-fullscreen=true] .float-menu {background:#090912c2}
 .app[data-fullscreen=true] .composer textarea {background:#08081036}
+
+.netflix-splash {
+  position:absolute; inset:0; z-index:6; background:#000;
+  display:grid; place-items:center; align-content:center; gap:10px;
+}
+.netflix-splash[hidden] { display:none }
+.netflix-splash img { width:auto; height:clamp(68px,13vmin,128px) }
+.netflix-progress {
+  width:60px; height:2px; border-radius:4px; overflow:hidden; background:#321014;
+}
+.netflix-progress::before {
+  content:""; display:block; height:100%; width:55%; background:#e50914;
+  animation:netflix-slide 1.1s ease-in-out infinite alternate;
+}
+@keyframes netflix-slide { to { transform:translateX(82%) } }
+@media (prefers-reduced-motion:reduce) {
+  .netflix-progress::before { animation:none; width:100% }
+}

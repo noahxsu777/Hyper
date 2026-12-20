@@ -91,6 +91,7 @@ const cueLayer = h("div.cue-layer", { hidden: true })
 els.screen.append(appHost, cueLayer)
 
 initApps({
+  openNetflix,
   container: appHost,
   cueLayer,
   send: (payload) => room.socket?.app(payload),
@@ -293,7 +294,53 @@ function showOverlay(nodes) {
   fill(els.overlay, h("div.overlay__inner", null, ...nodes.filter(Boolean)))
 }
 
-function servicesGrid() {
+const netflixSplash = h("div.netflix-splash", { hidden: true, role: "status", "aria-label": "Abriendo Netflix en la sala" },
+  h("img", { src: "/netflix.svg", alt: "" }), h("div.netflix-progress"))
+els.screen.append(netflixSplash)
+let splashTimeout, frameTimer
+
+function isNetflix(url) {
+  try {
+    const { protocol, hostname } = new URL(url)
+    return protocol === "https:" && (hostname === "netflix.com" || hostname.endsWith(".netflix.com"))
+  } catch { return false }
+}
+
+function hideNetflix() {
+  clearTimeout(splashTimeout)
+  clearTimeout(frameTimer)
+  netflixSplash.hidden = true
+}
+
+function showNetflix() {
+  hideNetflix()
+  netflixSplash.hidden = false
+  // Never trap the user behind the logo if the browser needs a tap to play.
+  splashTimeout = setTimeout(hideNetflix, 12000)
+}
+
+function netflixTab(url, status) {
+  if (netflixSplash.hidden || !isNetflix(url)) return
+  clearTimeout(frameTimer)
+  // Allow the remote frame to arrive after the tab event.
+  if (status !== "loading") frameTimer = setTimeout(hideNetflix, status === "complete" ? 300 : 900)
+}
+
+function openNetflix() {
+  sheet(close => [
+    h("h2.sheet__title", { text: "Netflix" }),
+    h("p.overlay__note", { text: "Todos verán la pantalla compartida. No escribas contraseñas ni datos personales. Netflix puede bloquear la reproducción." }),
+    h("button.btn", { text: "Abrir en la sala", disabled: !room.hb && !room.config?.configured,
+      onClick: () => { close(); start("https://www.netflix.com") } }),
+    !room.hb && h("button.btn", { text: "Sincronizar por separado", onClick: () => {
+      close()
+      room.socket.app({ action: "open", app: "netflix" })
+    } }),
+    h("button.btn", { text: "Cancelar", dataset: { tone: "quiet" }, onClick: close }),
+  ])
+}
+
+function servicesGrid(close) {
   return h(
     "div.services",
     null,
@@ -303,9 +350,9 @@ function servicesGrid() {
         {
           type: "button",
           title: service.drm ? `${service.label} — usa DRM, puede no reproducir` : service.label,
-          onClick: () => (room.hb ? navigate(service.url) : start(service.url)),
+          onClick: () => { close(); isNetflix(service.url) ? openNetflix() : start(service.url) },
         },
-        h("span.service__dot", { text: service.mark, style: { background: service.tone } }),
+        isNetflix(service.url) ? h("img.service__dot", { src: "/netflix.svg", alt: "" }) : h("span.service__dot", { text: service.mark, style: { background: service.tone } }),
         h("span", { text: service.label }),
       ),
     ),
@@ -329,6 +376,7 @@ function pickChannel() {
 }
 
 function showIdle(note) {
+  hideNetflix()
   if (room.activity) {
     els.overlay.hidden = true
     return
@@ -364,6 +412,7 @@ function showLoading(text) {
 }
 
 function showError(error, startUrl) {
+  hideNetflix()
   showOverlay([
     h("h1.overlay__title", { text: "No se pudo abrir" }),
     h("p.overlay__note", { text: error.message }),
@@ -1027,7 +1076,7 @@ function renderPanel() {
           if (item.id === "settings") return openSettings()
           if (item.id === "apps") {
             if (!canModerate()) return toast({ title: "El anfitrión elige la app" })
-            if (room.hb) return sheet(close => [h("h2.sheet__title",{text:"Abrir en el navegador"}), servicesGrid(),
+            if (room.hb) return sheet(close => [h("h2.sheet__title",{text:"Abrir en el navegador"}), servicesGrid(close),
               h("button.btn",{text:"Cerrar",onClick:close})])
             return openAppsGallery()
           }
@@ -1308,6 +1357,7 @@ async function start(startUrl) {
   const version = streamVersion
   room.starting = true
   renderTopbar()
+  if (isNetflix(startUrl)) showNetflix()
   showLoading("Arrancando el navegador compartido…")
 
   try {
@@ -1331,6 +1381,7 @@ async function join(session) {
   if (room.hb || room.starting) return
   room.starting = true
   renderTopbar()
+  if (session.service === "netflix") showNetflix()
   showLoading("Conectando con la sala…")
   try {
     streamUrl = session.embedUrl
@@ -1349,6 +1400,7 @@ async function join(session) {
 let streamVersion = 0
 let streamUrl = null
 function detachStream() {
+  hideNetflix()
   streamVersion++
   clearTimeout(stallTimer)
   streamUrl = null
@@ -1376,6 +1428,7 @@ let reattaching = false
 
 /** The badge, with a way out for someone staring at a spinner. */
 function showStalled(text) {
+  hideNetflix()
   els.badge.hidden = false
   fill(
     els.badge,
@@ -1535,8 +1588,11 @@ async function attach(Hyperbeam, session) {
 }
 
 function watchTabs() {
-  room.hb.tabs.onUpdated.addListener((_id, changeInfo, tab) => {
+  const hb = room.hb
+  hb.tabs.onUpdated.addListener((_id, changeInfo, tab) => {
+    if (room.hb !== hb || tab?.active === false) return
     const url = changeInfo.url || tab?.url
+    netflixTab(url || room.currentUrl, changeInfo.status || tab?.status)
     if (!url) return
     room.currentUrl = url
     if (document.activeElement !== addressInput) addressInput.value = prettyHost(url)
@@ -1545,7 +1601,8 @@ function watchTabs() {
     .query({ active: true })
     .then((tabs) => {
       const tab = tabs?.[0]
-      if (!tab?.url) return
+      if (room.hb !== hb || !tab?.url) return
+      netflixTab(tab.url, tab.status)
       room.currentUrl = tab.url
       addressInput.value = prettyHost(tab.url)
     })
@@ -1586,7 +1643,14 @@ function navigate(input) {
   if (!url) return
   if (!room.hb) return start(url)
   els.overlay.hidden = true
-  room.hb.tabs.update({ url }).catch((error) => {
+  const hb = room.hb
+  if (isNetflix(url)) showNetflix()
+  else hideNetflix()
+  hb.tabs.update({ url }).then(tab => {
+    if (room.hb === hb) netflixTab(tab?.url, tab?.status)
+  }).catch((error) => {
+    if (room.hb !== hb) return
+    hideNetflix()
     toast({ title: "No se pudo abrir", text: String(error.message ?? error), color: "var(--red)" })
   })
   addressInput.blur()

@@ -23,7 +23,7 @@ export const APP_CATALOG = [
   },
   {
     id: "netflix", section: "Medios", name: "Netflix", mark: "N", tone: "#e50914",
-    desc: "Cada uno con su cuenta; la sala sincroniza el play",
+    desc: "En la sala o con tu propia cuenta",
   },
   {
     id: "c4", section: "Juegos", name: "Cuatro en raya", mark: "●", tone: "#e5484d",
@@ -89,11 +89,12 @@ export function openAppsGallery() {
                     type: "button",
                     disabled: blocked,
                     onClick: () => {
+                      if (app.id === "netflix") { close(); return ctx.openNetflix() }
                       ctx.send({ action: "open", app: app.id })
                       close()
                     },
                   },
-                  h("span.app-tile__mark", { text: app.mark, style: { background: app.tone } }),
+                  app.id === "netflix" ? h("img.app-tile__mark", { src: "/netflix.svg", alt: "" }) : h("span.app-tile__mark", { text: app.mark, style: { background: app.tone } }),
                   h("span.app-tile__name", { text: app.name }),
                   h("span.app-tile__desc", { text: app.desc }),
                 ),

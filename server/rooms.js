@@ -748,6 +748,8 @@ class Room {
           sessionId: this.session.session_id,
           embedUrl: this.session.embed_url,
           createdAt: this.session.created_at,
+          ...(this.session.service === "netflix" && Date.now() - this.session.created_at < 15000
+            ? { service: "netflix" } : {}),
         }
       : null
   }

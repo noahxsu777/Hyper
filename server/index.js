@@ -227,7 +227,8 @@ app.post("/api/rooms/:code/session", async (req, res, next) => {
           economy: req.body?.economy === true,
         })
         .then((session) => {
-          room.setSession({ ...session, created_at: Date.now() })
+          const service = req.body?.startUrl === "https://www.netflix.com" ? "netflix" : undefined
+          room.setSession({ ...session, service, created_at: Date.now() })
           return room.publicSession()
         })
         .finally(() => {
