@@ -29,3 +29,15 @@ Actualiza ambos teléfonos. En Ajustes, «Seguir desplazamiento del líder» vie
 La sala usa el evento viewport cuando el servidor anuncia nativeWatch. Con el protocolo anterior se codifican la ruta y la posición en el campo de título sin cambiar el reloj de reproducción. Los clientes antiguos no interpretan el formato Z4. Se conserva el reproductor activo al desplazar la página y se reintenta la conexión de los marcos HTTPS. Si el proveedor exige un toque local, pulsa el vídeo en ese dispositivo.
 
 Desde android ejecuta `node smoke/viewport.cjs` para probar dos tamaños de pantalla y un panel anidado.
+
+### Android 3.5
+
+En modo local, el botón de la sala envía la orden aunque el vídeo aún no tenga metadatos. Hay una ventana de espera de 12 segundos en el líder y un nuevo ciclo de inicio al aparecer los metadatos en el invitado. Los botones reconocidos de inicio en portadas incrustadas también notifican la intención de reproducir.
+
+Para compartir una única imagen, el líder abre una ficha y elige **••• → Pantalla compartida · Hyperbeam**. La sesión es opcional y consume minutos. El servidor reutiliza la máquina de la sala cuando existe. Se abre la ruta pública compatible o la portada, sin transferir cookies del teléfono. Inicia la película dentro de la pantalla compartida. Todos los asistentes ven la sesión y los invitados de esta app tienen la entrada desactivada en el cliente. Evita mostrar datos sensibles. Al terminar usa **••• → Cerrar pantalla para todos** para liberar la sesión. Salir del chat puede dejar la máquina activa hasta que venza su tiempo de espera. Las restricciones del proveedor, la disponibilidad de máquinas y el DRM siguen aplicando.
+
+Pruebas adicionales desde android con Playwright y Chromium instalados
+
+- `node smoke/start.cjs prueba.webm` simula la creación tardía del vídeo.
+- `node smoke/screen.cjs` prueba ambos roles y reconexión con un SDK simulado.
+- El argumento opcional `shared` de Check se usa solo con el servidor local configurado con HYPERBEAM_API_URL=http://127.0.0.1:3235 y el simulador `node smoke/mock-screen.cjs`.

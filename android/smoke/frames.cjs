@@ -4,7 +4,7 @@ try{
  const src=fs.readFileSync('src/main/java/app/zyraxplay/mobile/Main.java','utf8')
  const prefix=src.match(/static final String VIDEO="(.*)";/)[1]
  const read=prefix+src.match(/w.evaluateJavascript\(VIDEO\+"(return v\?.*?)",raw/)[1]
- const toggle=prefix+src.match(/w.evaluateJavascript\(VIDEO\+"(if\(!v\).*?)",r->/)[1]
+ const toggle=prefix+"const run=v?v.paused:true;"+src.split('"+run+"')[1].split('",r->')[0]
  const clip=fs.readFileSync(process.argv[2])
  const pages=[await b.newPage(),await b.newPage()]
  const [leader,guest]=pages

@@ -53,6 +53,26 @@ final class RoomWire {
   joined=false;ws=null;
   listener.event(data("type",c==4001?"replaced":"disconnected"));
  }
+ static boolean safeScreen(String url){
+  HttpUrl u=HttpUrl.parse(url);
+  return u!=null&&u.isHttps()&&u.port()==443&&u.username().isEmpty()&&u.password().isEmpty()
+      &&u.host().endsWith(".hyperbeam.com")&&(url.equals(u.toString())||(url+"/").equals(u.toString()));
+ }
+ void screen(String token,String url,boolean filter,Listener done){
+  Request.Builder req=new Request.Builder().url(host+"/api/rooms/"+code+"/session").header("x-room-token",token);
+  if(url==null)req.delete();
+  else req.post(RequestBody.create(MediaType.parse("application/json"),data("startUrl",url,"economy",true,"adblock",filter).toString()));
+  http.newCall(req.build()).enqueue(new Callback(){
+   public void onFailure(Call c,IOException e){done.event(data("error","Sin respuesta. Comprueba si la sala ya tiene pantalla."));}
+   public void onResponse(Call c,Response r){
+    try(Response response=r){
+     if(response.isSuccessful()){done.event(data("ok",true));return;}
+     String msg=response.body().string();
+     done.event(data("error",msg.contains("VM limit")?"Hyperbeam ya tiene todas las sesiones ocupadas.":response.code()==401?"Permiso caducado. Vuelve a intentarlo.":"Hyperbeam no completó la solicitud. Código "+response.code()));
+    }catch(Exception ex){onFailure(c,new IOException(ex));}
+   }
+  });
+ }
  volatile boolean nativeWatch;
  synchronized boolean scroll(String key,String path,int value){
   if(value<0||value>=1<<28||Watch.url(key,path)==null)return false;

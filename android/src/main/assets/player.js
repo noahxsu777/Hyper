@@ -17,7 +17,7 @@
   if(document.querySelector('.ad-showing'))return null
   let best=0,pick=null
   const visit=root=>{
-   for(const el of root.querySelectorAll('video,iframe,.jwplayer,.video-js,.plyr,.html5-video-player')){
+   for(const el of root.querySelectorAll('video,iframe,.jwplayer,.video-js,.plyr,.html5-video-player,.dplayer,.flowplayer,.art-video-player')){
     if(el.closest('[data-ad-slot],.video-ads,.ad-container,ins.adsbygoogle'))continue
     if(el.shadowRoot)visit(el.shadowRoot)
     const area=visible(el)
@@ -40,7 +40,7 @@
        }
       }catch{}
      }
-     const button=el.querySelector('.jw-display-icon-container .jw-icon-display,.vjs-big-play-button,button.plyr__control--overlaid,button.ytp-large-play-button')
+     const button=el.querySelector('.jw-display-icon-container .jw-icon-display,.vjs-big-play-button,button.plyr__control--overlaid,button.ytp-large-play-button,.dplayer-play-icon,.fp-play,.art-control-play')
      if(!button||!visibleButton(button))continue
      pick={area,button,state:{time:0,paused:true,ready:0,seek:false,ended:false}}
      // Prefer a loaded video over the player's cover.
@@ -80,10 +80,25 @@
   if(v&&(v.currentSrc||v.src||v.srcObject||v.querySelector('source'))){
    if(v.paused)v.play().catch(()=>{})
   }else{
-   const button=item.button||v?.closest('.jwplayer,.video-js,.plyr')?.querySelector('.jw-display-icon-container .jw-icon-display,.vjs-big-play-button,button.plyr__control--overlaid')
+   const button=item.button||v?.closest('.jwplayer,.video-js,.plyr,.dplayer,.flowplayer,.art-video-player')?.querySelector('.jw-display-icon-container .jw-icon-display,.vjs-big-play-button,button.plyr__control--overlaid,.dplayer-play-icon,.fp-play,.art-control-play')
    if(button&&visibleButton(button))button.click()
   }
  }
+ // Signal the leader's intent even if a lazy player has not created its video.
+ function start(){
+  if(primary)window.dispatchEvent(new Event('zyrax-start'))
+  else upstream?.postMessage({start:true})
+ }
+ document.addEventListener('click',e=>{
+  if(!e.isTrusted||!e.target.closest||e.target.closest('form,a,.ad-showing,.ad-container,[data-ad-slot]'))return
+  const button=e.target.closest('.jw-display-icon-container .jw-icon-display,.vjs-big-play-button,button.plyr__control--overlaid,button.ytp-large-play-button,.fp-play,.dplayer-play-icon,.art-control-play,.jw-icon-playback,.vjs-play-control')
+  if(!button)return
+  const item=find()
+  if(item?.state.paused&&visibleButton(button))start()
+ },true)
+ document.addEventListener('play',e=>{
+  if(e.target.localName==='video'&&find()?.el===e.target)start()
+ },true)
  function report(force){
   if(!primary&&upstream){
    const item=find(),state=item?.state||null
@@ -111,6 +126,10 @@
   rec.port.postMessage({connected:true})
   rec.port.onmessage=e=>{
    if(!frame.isConnected||children.get(frame)!==rec)return
+   if(e.data?.start===true){
+    if(visible(frame)&&find()?.rec===rec)start()
+    return
+   }
    const s=e.data?.state
    rec.state=valid(s)?clean(s):null;rec.at=performance.now()
    if(e.data?.changed)wake()

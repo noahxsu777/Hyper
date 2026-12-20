@@ -1,0 +1,20 @@
+const {chromium}=require('playwright'),fs=require('fs'),assert=require('assert/strict')
+;(async()=>{const b=await chromium.launch({args:['--no-sandbox']})
+try{
+ for(const leader of [true,false]){
+ const p=await b.newPage()
+ p.setDefaultTimeout(3500)
+ const body=fs.readFileSync('src/main/assets/shared.html','utf8').replace('__OWNER__',String(leader)).replace('__EMBED__','"https://test.hyperbeam.com/session"')
+ await p.route('**/*',r=>r.request().url().endsWith('/vendor/hyperbeam.js')?r.fulfill({contentType:'application/javascript',body:'export default async function(el,url,options){window.events=[];window.opts=options;window.url=url;return window.mock={sendEvent:e=>events.push(e.type),destroy(){}}}'}):r.fulfill({contentType:'text/html',body}))
+ await p.goto('https://room.test/')
+ await p.waitForFunction(()=>document.querySelector('#status').hidden)
+ assert.equal(await p.evaluate(()=>window.url),'https://test.hyperbeam.com/session')
+ assert.equal(await p.evaluate(()=>window.opts.disableInput),!leader)
+ assert.deepEqual(await p.evaluate(()=>{toggleShared();return events}),leader?['keydown','keyup']:[])
+ await p.evaluate(()=>{setOwner(false);opts.onDisconnect()})
+ assert.equal(await p.evaluate(()=>mock.disableInput),true)
+ await p.locator('button').click()
+ await p.waitForFunction(()=>document.querySelector('#status').hidden)
+ console.log('PASS screen viewer',leader?'host':'guest')
+ }
+}finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1})

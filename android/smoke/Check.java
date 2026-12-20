@@ -15,8 +15,8 @@ public class Check {
   RoomWire a=new RoomWire(H,k,"Test A","test-a",aa::add);
   RoomWire b=new RoomWire(H,k,"Test B","test-b",bb::add);
   try{
-   a.connect();assert get(aa,"welcome").getString("role").equals("owner");
-   b.connect();assert get(bb,"welcome").getString("role").equals("guest");
+   a.connect();JSONObject welcome=get(aa,"welcome");assert welcome.getString("role").equals("owner");
+   b.connect();JSONObject guest=get(bb,"welcome");assert guest.getString("role").equals("guest");
    while(get(aa,"presence").getJSONArray("viewers").length()!=2){}
    String[] paths={"/watch/12345678","/watch?v=abcdefghijk","/videos/123456","/2026/12/ver-pelicula.html","/es/show/king-of-the-deserted-island-2-c0c675cf/12","/movies/test","/detail/abc123","/browse/entity/abc-123","/987654","/watch/movie/example","/details/film"};
 
@@ -76,6 +76,27 @@ public class Check {
     assert Watch.route("pelisjuanita",pj+bad)==null:bad;
    }
    System.out.println("PASS Juanita route, event, position and privacy tests");
+   if(arg.length>0){
+    aa.clear();bb.clear();
+    BlockingQueue<JSONObject> replies=new LinkedBlockingQueue<>();
+    String url="https://pelisjuanita.com/movies/test";
+    b.screen(guest.getString("token"),url,false,replies::add);
+    assert replies.poll(5,TimeUnit.SECONDS).has("error");
+    a.screen(welcome.getString("token"),url,false,replies::add);
+    JSONObject reply=replies.poll(6,TimeUnit.SECONDS);
+    assert reply.has("ok"):reply;
+    JSONObject lead=get(aa,"session").getJSONObject("session"),other=get(bb,"session").getJSONObject("session");
+    assert lead.getString("sessionId").equals(other.getString("sessionId"));
+    assert RoomWire.safeScreen(other.getString("embedUrl"))&&!other.toString().contains("mock-secret");
+    assert RoomWire.safeScreen("https://test.hyperbeam.com");
+    assert !RoomWire.safeScreen("https://test.hyperbeam.com.evil.org/session");
+    b.close(false);b.connect();
+    assert get(bb,"welcome").getJSONObject("session").getString("sessionId").equals("id35");
+    a.screen(welcome.getString("token"),null,false,replies::add);
+    assert replies.poll(6,TimeUnit.SECONDS).has("ok");
+    assert get(bb,"session").isNull("session");
+    System.out.println("PASS shared screen owner, guest, join, stop");
+   }
   }finally{a.close(true);b.close(true);RoomWire.http.dispatcher().executorService().shutdownNow();RoomWire.http.connectionPool().evictAll();}
  }
  static JSONObject receive(BlockingQueue<JSONObject> q,String key,String path,boolean playing,double time)throws Exception{
