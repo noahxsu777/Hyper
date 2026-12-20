@@ -1,11 +1,11 @@
-# ZyraxPlay para Android
+# ZyraxPlay Android 3.0
 
-Abre la carpeta android en Android Studio con JDK 17, SDK 35 y Gradle 8.9. Ejecuta `gradle assembleDebug` desde esa carpeta. La firma de prueba local será distinta de la APK distribuida.
+Abre android en Android Studio con JDK 17, SDK 35 y Gradle 8.9. Ejecuta `gradle assembleDebug` desde esa carpeta. La firma local de desarrollo será distinta a la de la APK distribuida.
 
-La interfaz se construye con vistas nativas. RoomWire se conecta a la API de salas y al WebSocket de Fly. La WebView solo existe al abrir una plataforma. No se crea ninguna sesión Hyperbeam.
+Los participantes necesitan la versión 3.0. La interfaz, la lista de salas, el chat y los controles usan vistas nativas. El líder selecciona una de las once plataformas y cada Android abre su propio WebView. Una dirección de vídeo reconocida se comparte automáticamente. Las credenciales, la suscripción y el acceso al contenido se gestionan en cada teléfono. Los invitados pueden volver a seguir al líder tocando Sala.
 
-En la versión 2.1 el anfitrión elige Netflix en Apps y se anuncia la apertura a toda la sala. Los invitados que están siguiendo la sala reciben la selección al entrar o reconectar. Cada persona inicia sesión por separado. El menú de tres puntos incluye acceso directo al inicio de sesión de Netflix.
+Watch.java contiene los patrones de rutas públicas. No se envían URL completas con datos de sesión. Las rutas desconocidas se quedan en el dispositivo. El control requiere que la página exponga el vídeo HTML5 en el documento o un marco del mismo origen. Si hay anuncios privados, DRM, permisos pendientes, reproducción en directo o reproductores externos, la sincronización puede ser parcial. Cada dispositivo puede requerir un toque inicial. No se transmite ni captura pantalla.
 
-Cuando el vídeo se reproduce en una ruta /watch/ del anfitrión, el cliente envía solo el identificador numérico del título, la posición y el estado de reproducción. La pantalla de acceso, las cookies y las direcciones privadas se quedan en el dispositivo. Si el invitado está iniciando sesión, puede tocar Unirme cuando termine. La sincronización requiere un reproductor accesible en la página principal y que Netflix permita la reproducción en el dispositivo. Para YouTube sigue disponible Ver juntos. Twitch comparte el canal y los demás sitios permiten enviar enlaces por chat.
+RoomWire conecta por WebSocket con el servidor existente. El servidor en esta rama anuncia nativeWatch y acepta una única orden webview del propietario. En servidores anteriores la APK reutiliza el reloj y el campo de título del modo Netflix con un identificador ZP3, por lo que los clientes antiguos pueden mostrar Netflix por error. En ese modo hay un máximo de 150 caracteres de ruta y se mantienen los permisos anteriores del servidor. Usa salas nuevas sin moderadores heredados. El cambio de servidor requiere desplegar el código de esta rama.
 
-Para probar el protocolo, arranca el servidor Node en el puerto 3144 con una configuración de prueba. Compila RoomWire.java y la prueba de smoke/ en una JVM con org.json, OkHttp y Okio, y ejecuta app.zyraxplay.mobile.Check con -ea. No se necesitan cuentas de streaming para esa prueba.
+Para probar el protocolo, inicia Node en el puerto 3144 con una configuración de prueba. Compila RoomWire.java, Watch.java y smoke/Check.java en una JVM con org.json, OkHttp y Okio y ejecuta app.zyraxplay.mobile.Check con -ea. La prueba verifica el protocolo para las once plataformas y no reproduce contenido comercial.

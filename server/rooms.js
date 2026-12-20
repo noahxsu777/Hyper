@@ -352,6 +352,7 @@ class Room {
       role: this.roleOf(clientId),
       token: viewer.token,
       protocol: 2,
+      nativeWatch: true,
       playbackRecovery: true,
       serverTime: Date.now(),
       history: this.pruneHistory().slice(-PAGE_SIZE),
@@ -474,7 +475,7 @@ class Room {
   /** Where the shared video actually is right now, clock included. */
   livePosition() {
     const a = this.activity
-    if (!a || (a.kind !== "youtube" && a.kind !== "netflix")) return 0
+    if (!a || !["youtube","netflix","webview"].includes(a.kind)) return 0
     return Math.max(0, a.position + (a.playing ? (Date.now() - a.at) / 1000 : 0))
   }
 
@@ -487,6 +488,8 @@ class Room {
     const a = this.activity
     if (!a) return null
     switch (a.kind) {
+      case "webview":
+        return {kind:a.kind,service:a.service,path:a.path,playing:a.playing,position:this.livePosition()}
       case "youtube":
         return { kind: "youtube", videoId: a.videoId, playing: a.playing, position: this.livePosition() }
       case "twitch":
@@ -572,7 +575,22 @@ class Room {
     const mod = this.canModerate(viewer.clientId)
     const a = this.activity
 
+    if (a?.kind === "webview" && viewer.clientId !== this.ownerClientId)
+      return this.deny(viewer.socket,"Solo el líder controla la reproducción.")
     switch (payload.action) {
+      case "webview": {
+        if (viewer.clientId !== this.ownerClientId) return this.deny(viewer.socket,"Solo el líder puede elegir el vídeo.")
+        if (this.session) return this.deny(viewer.socket,"Cierra antes el navegador compartido.")
+        const {service,path,playing,position}=payload
+        if (!["netflix","youtube","twitch","peelink","freedrama","pelisjuanita","prime","disney","vimeo","plex","archive"].includes(service) ||
+            typeof path !== "string" || path.length>190 ||
+            (path && (!/^\/[A-Za-z0-9._/-]+(?:\?[A-Za-z0-9_]+=[A-Za-z0-9_-]+(?:&[a-z_]+=[0-9]+)*)?$/.test(path) ||
+            path.includes("..") || path.includes("//") || /\/(login|logout|account|oauth|password|signup|auth|profile|checkout)(?:[/?]|$)/i.test(path))) ||
+            typeof playing !== "boolean" || !Number.isFinite(position) || position<0 || position>604800)
+          return this.deny(viewer.socket,"No se puede compartir esta página.")
+        this.setActivity({kind:"webview",service,path,playing,position,at:Date.now()})
+        return
+      }
       /* What is on the screen is the moderators' call, same as the film. */
       case "open": {
         if (!mod) return this.deny(viewer.socket, "Solo quien lleva la sala puede abrir apps.")

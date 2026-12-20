@@ -1,4 +1,5 @@
 package app.zyraxplay.mobile;
+import java.util.*;
 import org.json.*;
 import java.util.concurrent.*;
 public class Check {
@@ -17,33 +18,46 @@ public class Check {
    a.connect();assert get(aa,"welcome").getString("role").equals("owner");
    b.connect();assert get(bb,"welcome").getString("role").equals("guest");
    while(get(aa,"presence").getJSONArray("viewers").length()!=2){}
-   b.send("type","chat","text","ok");while(!get(aa,"chat").getJSONObject("message").optString("text").equals("ok")){}
-   assert a.openNetflix();
-   assert get(bb,"activity").getJSONObject("activity").getString("kind").equals("netflix");
-   String url="https://www.netflix.com/watch/12345678";
-   b.close(false);
-   b.connect();
-   JSONObject welcome=get(bb,"welcome");
-   assert welcome.getJSONObject("activity").getString("kind").equals("netflix");
-   assert welcome.getJSONArray("viewers").length()==2;
-   assert a.send("type","sync");
-   assert get(aa,"welcome").getJSONArray("viewers").length()==2;
-   assert !a.netflixTitle("login?email=private",0,false);
-   assert !a.netflixTitle("12345?token=secret",0,false);
-   assert a.netflixTitle("12345678",27.2,true);
-   assert get(bb,"activity").getJSONObject("activity").getString("title").equals(url);
+   String[] paths={"/watch/12345678","/watch?v=abcdefghijk","/videos/123456","/2026/12/ver-pelicula.html","/es/show/king-of-the-deserted-island-2-c0c675cf/12","/movies/test","/detail/abc123","/browse/entity/abc-123","/987654","/watch/movie/example","/details/film"};
 
-   assert get(bb,"activity").getJSONObject("activity").getBoolean("playing");
-   assert a.send("type","app","action","sync","playing",false,"position",33.7);
-   JSONObject state=get(bb,"activity").getJSONObject("activity");
-   assert !state.getBoolean("playing")&&state.getDouble("position")==33.7;
-   b.close(false);b.connect();assert get(bb,"welcome").getJSONObject("activity").getDouble("position")==33.7;
-   a.send("type","app","action","open","app","youtube","video","abcdefghijkl".substring(0,11));
-   assert get(bb,"activity").getJSONObject("activity").getString("videoId").equals("abcdefghijk");
-   a.send("type","app","action","pause");assert !get(bb,"activity").getJSONObject("activity").getBoolean("playing");
-   a.send("type","app","action","open","app","twitch","channel","testchannel");
-   assert get(bb,"activity").getJSONObject("activity").getString("channel").equals("testchannel");
-   System.out.println("PASS Node+RoomWire: late join, count refresh, rejected private URLs, join, roles, chat, Netflix URL/play/pause/seek, reconnect, YouTube pause, Twitch channel");
+   assert Watch.route("freedrama","https://freedrama.ai/login?token=h")==null;
+   assert Watch.route("youtube","https://www.youtube.com/watch?v=abcdefghijk&token=private").equals(paths[1]);
+   assert Watch.route("netflix","https://www.netflix.com.evil.com/watch/1234")==null;
+   assert Watch.url("freedrama","//host.example")==null;
+   assert Watch.url("peelink","/movie/../login")==null;
+   String longer="/es/show/"+String.join("",Collections.nCopies(10,"title-demo-"))+"ab012345/4";
+   assert Watch.read(RoomWire.data("kind","netflix","title",Watch.title("freedrama",longer)))[1].equals(longer);
+   for(int i=0;i<paths.length;i++){
+    String key=Watch.ids[i],path=paths[i];
+    assert Watch.url(key,path)!=null:key;
+    assert a.select(key,"",0,false,i==0);
+    receive(bb,key,"",false,0);
+    assert a.select(key,path,14.5,true,false);
+    receive(bb,key,path,true,14.5);
+    assert a.select(key,path,32.5,false,false);
+    receive(bb,key,path,false,32.5);
+    assert b.select(key,path,99,true,false);
+    if(!b.nativeWatch)assert b.send("type","sync");
+    else {get(bb,"app-denied");assert b.send("type","sync");}
+    JSONObject current=get(bb,"welcome").getJSONObject("activity");
+    assert !current.getBoolean("playing")&&current.getDouble("position")==32.5;
+    assert Arrays.equals(Watch.read(current),new String[]{key,path});
+    if(i==4){
+      b.close(false);b.connect();
+      JSONObject state=get(bb,"welcome").getJSONObject("activity");
+      assert state.getDouble("position")==32.5&&Watch.read(state)[1].equals(path);
+      String newer=path+"3";
+      assert a.select(key,newer,0,true,false);receive(bb,key,newer,true,0);
+    }
+    System.out.println("PASS "+key+" nativeWatch="+a.nativeWatch);
+   }
   }finally{a.close(true);b.close(true);RoomWire.http.dispatcher().executorService().shutdownNow();RoomWire.http.connectionPool().evictAll();}
+ }
+ static JSONObject receive(BlockingQueue<JSONObject> q,String key,String path,boolean playing,double time)throws Exception{
+   for(int n=0;n<6;n++){
+     JSONObject a=get(q,"activity").getJSONObject("activity");
+     if(Arrays.equals(Watch.read(a),new String[]{key,path})&&a.getBoolean("playing")==playing&&Math.abs(a.getDouble("position")-time)<0.6)return a;
+   }
+   throw new AssertionError(key);
  }
 }

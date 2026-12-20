@@ -40,7 +40,7 @@ final class RoomWire {
     if(s!=ws)return;
     try{
      JSONObject j=new JSONObject(msg);
-     if("welcome".equals(j.optString("type")))joined=true;
+     if("welcome".equals(j.optString("type"))){nativeWatch=j.optBoolean("nativeWatch");joined=true;}
      listener.event(j);
     }catch(JSONException ignored){}
    }
@@ -53,13 +53,14 @@ final class RoomWire {
   joined=false;ws=null;
   listener.event(data("type",c==4001?"replaced":"disconnected"));
  }
- boolean openNetflix(){
-  return send("type","app","action","open","app","netflix");
- }
- // Only the numeric title ID travels, never a login path, query or cookie.
- synchronized boolean netflixTitle(String id,double time,boolean playing){
-  if(id==null||!id.matches("[0-9]{1,16}")||!Double.isFinite(time)||time<0)return false;
-  return send("type","app","action","title","title","https://www.netflix.com/watch/"+id)
+ volatile boolean nativeWatch;
+ synchronized boolean select(String key,String path,double time,boolean playing,boolean open){
+  if(Watch.url(key,path)==null||!Double.isFinite(time)||time<0)return false;
+  if(nativeWatch)return send("type","app","action","webview","service",key,"path",path,"position",time,"playing",playing);
+  String title=Watch.title(key,path);
+  if(title==null)return false;
+  if(open&&!send("type","app","action","open","app","netflix"))return false;
+  return send("type","app","action","title","title",title)
     && send("type","app","action","sync","position",time,"playing",playing);
  }
  synchronized boolean send(Object... fields){return joined && ws!=null && ws.send(data(fields).toString());}
