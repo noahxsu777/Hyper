@@ -25,10 +25,7 @@ const DEFAULTS = {
    */
   inactiveTimeout: 0,
   // Segundos sin nadie conectado antes de que Hyperbeam apague la máquina.
-  // Dos horas: salir de la app a compartir el enlace, o que todos bloqueen el
-  // móvil un rato, no debe costar la película. Si la API no acepta un valor
-  // tan alto, createSession baja el listón en escalera en vez de rendirse.
-  offlineTimeout: 7200,
+  offlineTimeout: 60,
   // Tope absoluto, por si una sala queda colgada sin que nadie la cierre.
   // Seis horas cubre cualquier película y evita que una máquina sangre minutos.
   absoluteTimeout: 6 * 60 * 60,
@@ -54,7 +51,8 @@ const restricted = err => err instanceof HyperbeamError && err.status === 400 &&
   /feature.*restricted|restricted.*feature/i.test(err.message)
 
 const isRejection = (err) =>
-  err instanceof HyperbeamError && [400, 422].includes(err.status)
+  err instanceof HyperbeamError && [400, 422].includes(err.status) &&
+  !/active VM limit|concurrent sessions|quota/i.test(err.message)
 
 export class HyperbeamClient {
   constructor(config = {}) {
@@ -171,11 +169,7 @@ export class HyperbeamClient {
       },
     })
 
-    // Whether the API accepts two hours offline, or an hour, or the timeout
-    // block at all, is not something this project can verify from here — so
-    // the request walks down a ladder instead of guessing: the config we
-    // want, then a conservative hour, then no block. Each rung records what
-    // was actually applied; none of them pretends.
+    // Retry only if the provider rejects the timeout configuration.
     const offline = this.offlineTimeout
     const clamped = Math.min(3600, offline)
     const attempts = [

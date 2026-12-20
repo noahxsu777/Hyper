@@ -109,3 +109,28 @@ test("restart keeps playback and pause state but never reopens a closed app", ()
     assert.ok(video.position >= 126.5)
   } finally { hub.close(); copy.close() }
 })
+
+test("only the last explicit exit releases immediately, reconnection cancels idle release", async t => {
+  const server = createServer()
+  let released = 0
+  const hub = createRoomHub(server,{onIdleSession:()=>released++})
+  t.after(()=>{hub.close(); server.close()})
+  const room = hub.createRoom()
+  assert.equal(room.idleSessionMs,60000)
+  room.idleSessionMs = 35
+  const first = {readyState:1,OPEN:1,send(){},close(){}}
+  const second = {...first}
+  room.join(first,{name:"A",clientId:"one"})
+  room.join(second,{name:"B",clientId:"two"})
+  room.handle(first,{type:"leave"})
+  assert.equal(room.idleSessionTimer,null)
+  room.leave(second)
+  assert.ok(room.idleSessionTimer)
+  room.join(second,{name:"B",clientId:"two"})
+  await new Promise(resolve=>setTimeout(resolve,55))
+  assert.equal(released,0)
+  room.handle(second,{type:"leave"})
+  room.leave(second)
+  await new Promise(resolve=>setTimeout(resolve,15))
+  assert.equal(released,1)
+})

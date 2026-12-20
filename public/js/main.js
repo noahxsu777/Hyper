@@ -1,4 +1,4 @@
-import { watchPopups } from "./core/adblock.js"
+import { watchPopups, restoreMovie } from "./core/adblock.js"
 import { createPlaybackMonitor, loadPlayer, preparePlayer, sessionOptions, createResizer, streamSize, tabletSize } from "./core/playback.js"
 /**
  * ZyraxPlay.
@@ -15,14 +15,14 @@ import { api, normalizeCode, prettyHost, setRoomToken, toUrl } from "./core/api.
 import { mergeHistory, readRecent, recent, saveRecent, setClock } from "./core/history.js"
 import { connectParty } from "./core/party.js"
 import { colourFor, initialsFor, set, state } from "./core/store.js"
-import { pelisJuanita, initApps, currentVideo, openVideoSheet, launchApp, cancelIntro, openAppsGallery, renderActivity, setAppVolume, showCue } from "./apps.js"
+import { browserApps, initApps, currentVideo, openVideoSheet, launchApp, cancelIntro, openAppsGallery, renderActivity, setAppVolume, showCue } from "./apps.js"
 
 /* --------------------------------------------------------------------------
    Where films live. The DRM ones are flagged honestly further down.
    -------------------------------------------------------------------------- */
 
 const SERVICES = [
-  { ...pelisJuanita, label:pelisJuanita.name },
+  ...browserApps.map(app => ({ ...app, label:app.name })),
   { label: "YouTube", url: "https://www.youtube.com", id: "youtube", tone: "#ff0033" },
   { label: "Twitch", url: "https://www.twitch.tv", id: "twitch", tone: "#9146ff" },
   { label: "Archive", url: "https://archive.org/details/feature_films", id: "archive", tone: "#3b7dd8" },
@@ -275,6 +275,7 @@ function renderTopbar() {
       "aria-label": "Volver al inicio", html: icon("chevron-left", {size: 21}),
       onClick: () => sheet(close => [
         h("h2.sheet__title", { text: "¿Salir de la sala?" }),
+        canReleaseLegacy() && h("button.btn", { text:"Cerrar navegador y salir", onClick:releaseAndLeave }),
         h("button.btn", { text: "Salir", onClick: leavePlayback }),
         h("button.btn", { text: "Cancelar", dataset: { tone: "quiet" }, onClick: close })
       ])
@@ -483,12 +484,19 @@ function openNetflix(url = "https://www.netflix.com") {
   ])
 }
 
+function deviceLink(app) {
+  return h("a.btn",{href:app.url,target:"_blank",rel:"noopener noreferrer",
+    text:"Abrir solo en mi dispositivo",dataset:{tone:"quiet"}})
+}
+
 function openBrowserApp(app) {
   sheet(close => [
     h("h2.sheet__title.yt-title",null,h("img",{src:app.logo,alt:""}),app.name),
     h("p.sheet__text",{text:"Toda la sala verá este sitio. Evita ingresar contraseñas o datos personales."}),
     h("button.btn",{text:"Abrir en la sala",disabled:!room.hb && !room.config?.configured,
       onClick:()=>{close();start(app.url)}}),
+    deviceLink(app),
+    h("p.sheet__text",{text:"En tu dispositivo se abre fuera de la sala, sin sincronización ni consumo de Hyperbeam."}),
     h("button.btn",{text:"Cancelar",dataset:{tone:"quiet"},onClick:close}),
   ])
 }
@@ -499,6 +507,7 @@ function searchService(id) {
   const service = SERVICES.find(s=>s.id === id)
   if (!service) return
   if (id === "disney") return start(service.url + "/search")
+  const site = browserApps.some(app => app.id === id) && new URL(service.url).hostname.replace(/^www[.]/,"")
   const paths = {
     netflix:"/search?q=", youtube:"/results?search_query=", twitch:"/search?term=",
     archive:"/search?query=", vimeo:"/search?q=", plex:"/search?q=", prime:"/search?phrase=",
@@ -513,14 +522,14 @@ function searchService(id) {
         e.preventDefault()
         const q=field.value.trim()
         if (!q) return field.focus()
-        const url = id === pelisJuanita.id
-          ? "https://www.google.com/search?q=" + encodeURIComponent("site:pelisjuanita.com " + q)
+        const url = site
+          ? "https://www.google.com/search?q=" + encodeURIComponent("site:" + site + " " + q)
           : new URL(service.url).origin + paths[id] + encodeURIComponent(q)
         close()
         if (id === "netflix") openNetflix(url)
         else start(url)
       }},field,h("button.btn",{type:"submit","aria-label":"Buscar",html:icon("search",{size:22})})),
-      h("p.sheet__text",{text:id === pelisJuanita.id ? "Se buscará en Google solo dentro de pelisjuanita.com. Toda la sala verá los resultados." : "Los resultados se mostrarán en el navegador compartido."}),
+      h("p.sheet__text",{text:site ? "Toda la sala verá los resultados de Google para " + site + "." : "Los resultados se mostrarán en el navegador compartido."}),
       h("button.btn",{text:"Cancelar",dataset:{tone:"quiet"},onClick:close}),
     ]
   })
@@ -531,7 +540,7 @@ function servicesGrid(close) {
     h("div.service-pair",null,
       h("button.service",{type:"button",onClick:()=>{
         close()
-        if (service.id === pelisJuanita.id) openBrowserApp(pelisJuanita)
+        if (browserApps.some(app => app.id === service.id)) openBrowserApp(service)
         else if (service.id === "netflix") openNetflix()
         else start(service.url)
       }},h("img.service__dot",{src:service.logo || "/"+service.id+".svg",alt:""}),service.label),
@@ -604,11 +613,14 @@ function showLoading(text) {
 }
 
 function showError(error, startUrl) {
+  const app = browserApps.find(item => item.url === startUrl)
+  const full = /active VM limit|concurrent sessions/i.test(error.message)
   hideSplash()
   leaveSolo()
   showOverlay([
     h("h1.overlay__title", { text: "No se pudo abrir" }),
-    h("p.overlay__note", { text: error.message }),
+    h("p.overlay__note", { text: full ? "Todos los navegadores compartidos están ocupados. Puedes seguir en la sala y reintentar más tarde." : error.message }),
+    ...(app ? [deviceLink(app)] : []),
     h("button.overlay__cta", {
       type: "button",
       html: `${icon("reload", { size: 21 })}<span>Reintentar</span>`,
@@ -1845,25 +1857,30 @@ function watchTabs() {
   const hb = room.hb
   const inspectPopup = watchPopups(hb, () => room.hb === hb && isOwner() && state.adblock === true,
     () => { if (isOwner() && state.adblock) toast({title:"No se pudo filtrar una pestaña emergente"}) })
+  const recover = url => restoreMovie(hb.tabs, url, () => room.hb === hb && isOwner()).catch(() => {})
   hb.tabs.onUpdated.addListener((_id, changeInfo, tab) => {
     if (inspectPopup(_id, changeInfo.url || tab?.url)) return
     if (room.hb !== hb || tab?.active === false) return
     const url = changeInfo.url || tab?.url
+    recover(url)
     observeTab(url || room.currentUrl, changeInfo.status || tab?.status)
     if (!url) return
     room.currentUrl = url
     if (document.activeElement !== addressInput) addressInput.value = prettyHost(url)
   })
-  room.hb.tabs
+  const refresh = () => hb.tabs
     .query({ active: true })
     .then((tabs) => {
       const tab = tabs?.[0]
       if (room.hb !== hb || !tab?.url) return
+      recover(tab.url)
       observeTab(tab.url, tab.status)
       room.currentUrl = tab.url
       addressInput.value = prettyHost(tab.url)
     })
     .catch(() => {})
+  refresh()
+  Promise.resolve(hb.tabs.onActivated?.addListener(refresh)).catch(() => {})
 }
 
 let resizeTimer, resizeStream, playbackMonitor, qualityTimer, reconnectNotice
@@ -2336,10 +2353,26 @@ function recoverPlayback(event) {
   return {...media,position,playing}
 }
 
+function canReleaseLegacy() {
+  return !room.config?.instantLeave && isOwner() && room.viewers.length === 1 &&
+    room.status === "connected" && Boolean(streamUrl)
+}
+
+async function releaseAndLeave(event) {
+  if (!canReleaseLegacy()) return leavePlayback()
+  event.currentTarget.disabled = true
+  try {
+    await api.endSession(room.code)
+    leavePlayback()
+  } catch (err) {
+    toast({title:"No se pudo cerrar el navegador",text:err.message})
+  }
+}
+
 function leavePlayback() {
   room.status = "closed"
   rememberPlayback(null)
-  room.socket.close()
+  room.socket.leave()
   location.replace("/")
 }
 

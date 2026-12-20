@@ -85,6 +85,7 @@ app.use(
 app.get("/api/config", (_req, res) => {
   res.json({
     configured: Boolean(hyperbeam),
+    instantLeave: true,
     supportsAdblock: true,
     error: configError,
     testKey: hyperbeam?.isTestKey ?? false,
@@ -310,7 +311,10 @@ const hub = createRoomHub(server, {
   // Nadie mirando: el navegador compartido se apaga aunque la sala siga
   // existiendo. La sala es memoria; la máquina virtual son minutos.
   onIdleSession: (room) => {
-    terminate(room).catch(() => {})
+    const release = () => {
+      if (!room.viewers.size) return terminate(room)
+    }
+    Promise.resolve(room.inflight).then(release).catch(() => {})
   },
   // An abandoned room must not leave a virtual computer running behind it.
   onRoomClosed: (room) => {

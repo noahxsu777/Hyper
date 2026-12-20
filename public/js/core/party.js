@@ -120,6 +120,7 @@ export function connectParty({ code, name, clientId, onEvent }) {
       currentName = next
       send({ type: "rename", name: next })
     },
+    leave: () => { send({type:"leave"}); close() },
     close,
     sync: resume,
     reconnect: open,

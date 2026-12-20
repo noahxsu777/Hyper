@@ -365,7 +365,7 @@ class Room {
     })
   }
 
-  leave(socket) {
+  leave(socket, voluntary = false) {
     const viewer = this.viewers.get(socket)
     this.viewers.delete(socket)
     if (!viewer) return
@@ -408,7 +408,7 @@ class Room {
       this.idleSessionTimer = setTimeout(() => {
         this.idleSessionTimer = null
         if (this.viewers.size === 0) this.onIdleSession?.(this)
-      }, this.idleSessionMs)
+      }, voluntary ? 0 : this.idleSessionMs)
       this.idleSessionTimer.unref?.()
 
       this.emptyTimer = setTimeout(() => this.onEmpty?.(this), this.emptyTtlMs)
@@ -781,6 +781,7 @@ class Room {
     if (!viewer) return
 
     switch (payload.type) {
+      case "leave": return this.leave(socket, true)
       case "earlier": {
         const history = this.pruneHistory()
         const end = history.findIndex(m => m.id === payload.before)
@@ -943,12 +944,8 @@ export function createRoomHub(
   // mientras la estén usando, ni evaporarse por irse a dormir. Es memoria, no
   // cuesta nada; el navegador virtual, que sí cuesta, tiene su propio reloj.
   const ttl = emptyTtlMs ?? 24 * 60 * 60 * 1000
-  // La máquina virtual espera dos horas a que alguien vuelva antes de
-  // apagarse. Salir de la app a compartir el enlace, o bloquear el móvil un
-  // buen rato, no debe costar la película. El precio es real: una sala vacía
-  // sigue gastando minutos de Hyperbeam hasta dos horas — el botón de cerrar
-  // el navegador (quien lleva la sala) sigue siendo la forma de no gastarlos.
-  const idleSession = idleSessionMs ?? 2 * 60 * 60 * 1000
+  // Margen para reconexiones. Salir explícitamente libera la última sesión de inmediato.
+  const idleSession = idleSessionMs ?? 60_000
 
   function newCode() {
     for (let attempt = 0; attempt < 50; attempt++) {
@@ -1170,7 +1167,7 @@ export function createRoomHub(
         room.idleSessionTimer = setTimeout(() => {
           room.idleSessionTimer = null
           if (room.viewers.size === 0) room.onIdleSession?.(room)
-        }, idleSession)
+        }, Math.max(0, idleSession - (Date.now() - room.emptySince)))
         room.idleSessionTimer.unref?.()
       }
       if (room.ownerClientId) room.scheduleHandover()

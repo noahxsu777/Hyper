@@ -18,6 +18,20 @@ export const pelisJuanita = {
   desc:"Películas en el navegador compartido",
 }
 
+export const browserApps = [
+  pelisJuanita,
+  {
+    id:"peelink", section:"Medios", name:"Peelink", tone:"#00ebdb",
+    logo:"/peelink.webp", url:"https://www.peelink2.com/inicio",
+    desc:"Explora Peelink en la sala o por tu cuenta",
+  },
+  {
+    id:"freedrama", section:"Medios", name:"FreeDrama", tone:"#ec009c",
+    logo:"/freedrama.webp", url:"https://freedrama.ai/",
+    desc:"Disfruta dramas en la sala o por tu cuenta",
+  },
+]
+
 export const APP_CATALOG = [
   {
     id: "youtube", section: "Medios", name: "YouTube", mark: "▶", tone: "#ff0033",
@@ -31,7 +45,7 @@ export const APP_CATALOG = [
     id: "netflix", section: "Medios", name: "Netflix", mark: "N", tone: "#e50914",
     desc: "En la sala o con tu propia cuenta",
   },
-  pelisJuanita,
+  ...browserApps,
   {
     id: "c4", section: "Juegos", name: "Cuatro en raya", mark: "●", tone: "#e5484d",
     desc: "Conecta cuatro fichas en una fila",
@@ -223,7 +237,7 @@ export function openAppsGallery() {
       h("div.sheet__text", {
         text: blocked
           ? "El navegador compartido está en marcha. Ciérralo para usar las apps: la pantalla es una."
-          : "Elige una app para toda la sala. Netflix y Pelis Juanita usan minutos del navegador compartido.",
+          : "Abrir sitios en el navegador compartido consume minutos de Hyperbeam.",
       }),
       search,
       grid,

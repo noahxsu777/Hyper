@@ -1,7 +1,7 @@
 // Only handle newly opened tabs on known advertising domains. The server
 // requests Hyperbeam's extension for filtering subresources inside pages.
 const domains = [
-  "doubleclick.net", "googlesyndication.com", "googleadservices.com",
+  "infoxnet.org", "doubleclick.net", "googlesyndication.com", "googleadservices.com",
   "adnxs.com", "adsrvr.org", "popads.net", "popcash.net", "adsterra.com",
   "propellerads.com", "exoclick.com", "clickadu.com", "adform.net",
   "adroll.com", "taboola.com", "outbrain.com", "trafficjunky.net",
@@ -13,6 +13,25 @@ export function isAdDestination(value) {
     const host = url.hostname.replace(/\.$/,"")
     return /^https?:$/.test(url.protocol) && domains.some(d => host === d || host.endsWith("." + d))
   } catch { return false }
+}
+
+function matchesHost(url, domain) {
+  try {
+    const host = new URL(url).hostname.replace(/[.]$/, "")
+    return host === domain || host.endsWith("." + domain)
+  } catch { return false }
+}
+
+// Only restore a known movie tab. Optional ad filtering controls removal.
+export async function restoreMovie(tabs, url, owner) {
+  if (!owner() || !matchesHost(url,"infoxnet.org")) return
+  const all = await tabs.query({})
+  const popup = all.find(t => t.active && matchesHost(t.url,"infoxnet.org"))
+  if (!popup) return
+  const movies = all.filter(t => matchesHost(t.url,"pelisjuanita.com"))
+  const movie = popup.openerTabId == null && movies.length === 1
+    ? movies[0] : movies.find(t => t.id === popup.openerTabId)
+  if (movie && owner()) await tabs.update(movie.id,{active:true})
 }
 
 export function watchPopups(hb, enabled, onError) {

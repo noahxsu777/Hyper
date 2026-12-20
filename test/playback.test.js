@@ -118,7 +118,7 @@ test("smooth mode reacts earlier to sustained dropped frames and ignores suspend
   }
 })
 
-import { isAdDestination, watchPopups } from "../public/js/core/adblock.js"
+import { isAdDestination, watchPopups, restoreMovie } from "../public/js/core/adblock.js"
 
 test("adblock is optional and fails open for restricted accounts",async t=>{
   const calls=[]
@@ -157,4 +157,32 @@ test("popup filtering respects opt-in and keeps existing tabs and other domains"
   created({id:5,url:"https://pelisjuanita.com/movies/"})
   await Promise.resolve()
   assert.deepEqual(removed,[3,4])
+})
+
+test("capacity errors do not trigger repeated VM requests", async t => {
+  let count = 0
+  t.mock.method(globalThis, "fetch", async (_, opts) => {
+    count++
+    assert.equal(JSON.parse(opts.body).offline_timeout, 60)
+    return Response.json({error:"You have exceeded the active VM limit"}, {status:400})
+  })
+  const client = new HyperbeamClient({apiKey:"test"})
+  await assert.rejects(client.createSession({adblock:true}), /active VM limit/)
+  assert.equal(count, 1)
+})
+
+test("restore the movie only for the owner and a matching popup", async () => {
+  const popup = {id:4, active:true, openerTabId:3, url:"https://infoxnet.org/test"}
+  const movie = {id:3, url:"https://pelisjuanita.com/movies/"}
+  const calls = []
+  const tabs = {query:async()=>[movie,popup], update:(...args)=>calls.push(args)}
+  assert(isAdDestination(popup.url))
+  await restoreMovie(tabs,popup.url,()=>false)
+  await restoreMovie(tabs,"https://infoxnet.org.example.com/",()=>true)
+  assert.equal(calls.length,0)
+  await restoreMovie(tabs,popup.url,()=>true)
+  assert.deepEqual(calls,[[3,{active:true}]])
+  popup.openerTabId = 2
+  await restoreMovie(tabs,popup.url,()=>true)
+  assert.equal(calls.length,1)
 })
