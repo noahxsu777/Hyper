@@ -1,4 +1,4 @@
-import { loadPlayer, preparePlayer, sessionOptions, createResizer, streamSize, tabletSize } from "./core/playback.js"
+import { createPlaybackMonitor, loadPlayer, preparePlayer, sessionOptions, createResizer, streamSize, tabletSize } from "./core/playback.js"
 /**
  * ZyraxPlay.
  *
@@ -1600,7 +1600,7 @@ function detachStream() {
   clearRecovery()
   streamUrl = null
   clearTimeout(resizeTimer)
-  clearTimeout(bufferTimer)
+  stopPlaybackMonitor()
   const old = room.hb
   room.hb = null
   room.starting = false
@@ -1641,9 +1641,9 @@ function clearRecovery() {
 }
 
 /** The badge, with a way out for someone staring at a spinner. */
-function showStalled(text) {
+function showStalled(text, keepLayout = false) {
   hideSplash()
-  leaveSolo()
+  if (!keepLayout) leaveSolo()
   els.badge.hidden = false
   fill(
     els.badge,
@@ -1722,6 +1722,7 @@ async function attach(Hyperbeam, session) {
     delegateKeyboard: true,
     onDisconnect: (event) => {
       if (version !== streamVersion) return
+      stopPlaybackMonitor()
       streamVersion++
       streamPlaying = false
       room.starting = false
@@ -1750,6 +1751,7 @@ async function attach(Hyperbeam, session) {
     },
     onConnectionStateChange: ({ state: connection }) => {
       if (version !== streamVersion) return
+      clearTimeout(reconnectNotice)
       streamPlaying = connection === "playing"
       checkStream()
       room.connection = connection
@@ -1761,7 +1763,13 @@ async function attach(Hyperbeam, session) {
       }
       if (connection === "reconnecting") {
         if (pendingService && reconnectAttempts < 2) return scheduleRecovery(15000)
-        showStalled("Reconectando…")
+        // A short network handover can recover without covering the picture
+        // or dropping out of the fullscreen tablet layout.
+        reconnectNotice = setTimeout(() => {
+          if (version === streamVersion && room.connection === "reconnecting") {
+            showStalled("Reconectando…", true)
+          }
+        }, 1800)
         // If it is still stuck after this, the stream is not coming back on its
         // own and a fresh attach is the only thing that will fix it.
         scheduleRecovery(15000)
@@ -1798,6 +1806,7 @@ async function attach(Hyperbeam, session) {
   }
   room.hb = hb
   resizeStream = createResizer()
+  startPlaybackMonitor(hb)
   // A guest watches: their clicks and keys never reach the shared browser.
   room.hb.disableInput = !canModerate()
   if (streamPlaying) {
@@ -1838,14 +1847,36 @@ function watchTabs() {
     .catch(() => {})
 }
 
-let resizeTimer, bufferTimer, resizeStream
+let resizeTimer, resizeStream, playbackMonitor, qualityTimer, reconnectNotice
+function stopPlaybackMonitor() {
+  clearTimeout(reconnectNotice)
+  clearInterval(qualityTimer)
+  playbackMonitor = null
+}
+
+function startPlaybackMonitor(hb) {
+  clearInterval(qualityTimer)
+  playbackMonitor = createPlaybackMonitor(state.playback, navigator.connection)
+  if (state.playback === "instant" || state.playback === "save") return
+  qualityTimer = setInterval(() => {
+    if (room.hb !== hb) return
+    if (!isOwner() || !streamPlaying || document.hidden) {
+      playbackMonitor.resetSamples()
+      return
+    }
+    const video = els.mount.shadowRoot?.querySelector("video") || els.mount.querySelector("video")
+    const quality = video?.getVideoPlaybackQuality?.()
+    if (playbackMonitor.sample(navigator.connection, quality)) fitToScreen()
+  }, 3000)
+}
+
 function fitToScreen() {
   clearTimeout(resizeTimer)
   resizeTimer = setTimeout(async () => {
     const hb = room.hb
     if (!hb || !isOwner() || document.hidden || els.app.dataset.keyboard === "true") return
     const {width, height} = els.screen.getBoundingClientRect()
-    const economy = sessionOptions(state.playback).economy
+    const economy = playbackMonitor?.reduced ?? sessionOptions(state.playback).economy
     const size = els.app.dataset.solo === "true"
       ? tabletSize(width, height, hb.maxArea, economy)
       : streamSize(width, height, devicePixelRatio, hb.maxArea, economy)
@@ -1855,19 +1886,14 @@ function fitToScreen() {
   }, 210)
 }
 
-function updateBuffer(interacting = false) {
-  clearTimeout(bufferTimer)
+function updatePlaybackMode() {
   const hb = room.hb
   if (!hb) return
-  const auto = !["instant", "smooth", "save"].includes(state.playback)
-  const buffered = state.playback !== "instant" && !(auto && interacting && canModerate())
+  const buffered = state.playback !== "instant"
   if (hb.playoutDelay !== buffered) hb.playoutDelay = buffered
-  if (auto && interacting) bufferTimer = setTimeout(() => updateBuffer(), 1600)
+  startPlaybackMonitor(hb)
+  fitToScreen()
 }
-for (const type of ["pointerdown","wheel","touchstart"]) {
-  els.mount.addEventListener(type, () => updateBuffer(true), {capture:true, passive:true})
-}
-navigator.connection?.addEventListener?.("change", fitToScreen)
 if (window.ResizeObserver) new ResizeObserver(fitToScreen).observe(els.screen)
 
 function navigate(input) {
@@ -1948,11 +1974,10 @@ async function openSettings() {
       h("label.sheet__toggle.playback-choice", null, "Reproducción",
         h("select", { "aria-label":"Reproducción", onChange:e => {
           set({ playback:e.target.value })
-          updateBuffer()
-          fitToScreen()
+          updatePlaybackMode()
         } }, ...[["auto","Automática"],["smooth","Video fluido"],["instant","Baja latencia"],["save","Ahorrar datos"]].map(([value,text]) =>
           h("option",{value,text,selected:(state.playback || "auto") === value})))),
-      h("div.sheet__text", { text: "El modo automático prioriza la fluidez al mirar y la respuesta al tocar." }),
+      h("div.sheet__text", { text: "Automática ajusta la resolución según la red. Video fluido la baja antes si se pierden cuadros. Baja latencia prioriza los controles." }),
       h("div.sheet__text", { text: room.modern ? "Historial de la sala · 12 horas" : "Historial en este dispositivo · hasta 12 horas" }),
       h("label.sheet__toggle.opacity-range", null, "Fondo del chat flotante",
         h("input", { type:"range", min:"10", max:"95", value:Math.round(100*(state.chatOpacity ?? 0.54)),
@@ -2112,7 +2137,6 @@ for (const type of ["keydown", "keyup"]) {
       if ([" ", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {
         event.preventDefault()
       }
-      if (type === "keydown") updateBuffer(true)
       room.hb.sendEvent({ type, key: event.key })
     },
     { capture: true },
@@ -2131,6 +2155,7 @@ async function refreshWakeLock() {
 
 document.addEventListener("visibilitychange", () => {
   refreshWakeLock()
+  playbackMonitor?.resetSamples()
   if (document.visibilityState !== "visible" || !room.hb) return
   // A backgrounded tab has its media suspended; nudge it, and if the nudge does
   // not take, rebuild the stream rather than leave a spinner up forever.

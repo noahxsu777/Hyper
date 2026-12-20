@@ -27,7 +27,7 @@ export function sessionOptions(mode) {
 export function streamSize(width, height, pixelRatio, maxArea, economy) {
   if (!(width > 0 && height > 0)) return null
   const budget = Math.min(maxArea || Infinity, economy ? 960 * 540 : 1280 * 720)
-  const scale = Math.min(Math.max(1, Math.min(2, pixelRatio || 1)),
+  const scale = Math.min(Math.max(1, Math.min(economy ? 1.5 : 2, pixelRatio || 1)),
     Math.sqrt(budget / (width * height)), 3840 / Math.max(width, height))
   const even = n => Math.max(256, Math.floor(n / 2) * 2)
   const w = even(width * scale), h = even(height * scale)
@@ -59,5 +59,40 @@ export function createResizer() {
         if (await hb.resize(w,h) !== false) last = [w,h]
       }
     } finally { busy = false }
+  }
+}
+
+// Sample every 3s. Wait longer to raise quality than to lower it so a
+// marginal connection doesn't keep changing the shared browser's viewport.
+export function createPlaybackMonitor(mode, connection) {
+  let reduced = economical(connection, mode)
+  let previous, bad = 0, good = 0
+  return {
+    get reduced() { return reduced },
+    sample(network, quality) {
+      if (mode === "save" || mode === "instant") return false
+      const frames = quality?.totalVideoFrames - previous?.totalVideoFrames
+      const lost = quality?.droppedVideoFrames - previous?.droppedVideoFrames
+      previous = quality
+      const measured = frames >= 24 && lost >= 0 && lost <= frames
+      const ratio = measured ? lost / frames : 0
+      const slow = economical(network, "auto")
+      const stressed = slow || ratio >= (mode === "smooth" ? .04 : .08)
+      const healthy = !slow && (!network?.downlink || network.downlink >= 4) &&
+        (!quality || (measured && ratio <= .015))
+      bad = stressed ? bad + 1 : 0
+      good = healthy ? good + 1 : 0
+      if ((!reduced && bad >= 2) || (reduced && good >= 10)) {
+        reduced = !reduced
+        good = bad = 0
+        previous = undefined
+        return true
+      }
+      return false
+    },
+    resetSamples() {
+      previous = undefined
+      good = bad = 0
+    },
   }
 }

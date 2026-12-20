@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { createResizer, economical, streamSize, tabletSize } from "../public/js/core/playback.js"
+import { createPlaybackMonitor, createResizer, economical, streamSize, tabletSize } from "../public/js/core/playback.js"
 import { HyperbeamClient } from "../server/hyperbeam.js"
 
 test("automatic mode respects reduced data and limits the requested resolution", () => {
@@ -87,5 +87,33 @@ test("tablet view follows the device and stays within the stream budget", () => 
     assert.equal(w*4,h*3)
     assert(w*h <= Math.min(cap,960*540))
     assert(w%2 === 0 && h%2 === 0)
+  }
+})
+
+test("adaptive playback filters short dips and restores quality after a stable interval", () => {
+  const fast = {downlink:10}, slow = {downlink:1.2}
+  const monitor = createPlaybackMonitor("auto", fast)
+  assert.equal(monitor.sample(slow), false)
+  assert.equal(monitor.sample(fast), false)
+  assert.equal(monitor.sample(slow), false)
+  assert.equal(monitor.sample(slow), true)
+  assert.equal(monitor.reduced, true)
+  for (let i=0; i<12; i++) assert.equal(monitor.sample({downlink:3.1}), false)
+  for (let i=0; i<9; i++) assert.equal(monitor.sample(fast), false)
+  assert.equal(monitor.sample(fast), true)
+  assert.equal(monitor.reduced, false)
+  const normal = streamSize(390,226,3,1e6,false)
+  const light = streamSize(390,226,3,1e6,true)
+  assert(light[0]*light[1] < normal[0]*normal[1])
+})
+
+test("smooth mode reacts earlier to sustained dropped frames and ignores suspended samples", () => {
+  for (const mode of ["auto","smooth","instant","save"]) {
+    const monitor = createPlaybackMonitor(mode,{})
+    for(let i=0;i<3;i++) monitor.sample({}, {totalVideoFrames:100*i,droppedVideoFrames:5*i})
+    assert.equal(monitor.reduced, mode === "smooth" || mode === "save")
+    monitor.resetSamples()
+    for(let i=0;i<15;i++) monitor.sample({}, {totalVideoFrames:300,droppedVideoFrames:15})
+    assert.equal(monitor.reduced, mode === "smooth" || mode === "save")
   }
 })
