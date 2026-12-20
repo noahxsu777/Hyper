@@ -90,7 +90,7 @@ export function openAppsGallery() {
                     disabled: blocked,
                     onClick: () => {
                       if (app.id === "netflix") { close(); return ctx.openNetflix() }
-                      ctx.send({ action: "open", app: app.id })
+                      launchApp(app.id)
                       close()
                     },
                   },
@@ -112,7 +112,7 @@ export function openAppsGallery() {
       h("div.sheet__text", {
         text: blocked
           ? "El navegador compartido está en marcha. Ciérralo para usar las apps: la pantalla es una."
-          : "Se abren para toda la sala, sin gastar minutos del navegador compartido.",
+          : "Elige una app para toda la sala. Netflix en modo compartido usa minutos del navegador.",
       }),
       search,
       grid,
@@ -128,10 +128,37 @@ export function openAppsGallery() {
  * and Twitch keep a stable root, because re-inserting an iframe reloads it.
  */
 let view = null
+let intro, introTimer
+
+export function cancelIntro() {
+  clearTimeout(introTimer)
+  intro?.remove()
+  intro = null
+}
+
+function introFor(id) {
+  const app = APP_CATALOG.find(item => item.id === id)
+  if (!app) return
+  cancelIntro()
+  const mark = app.section === "Medios"
+    ? h("img", {src:"/"+id+".svg", alt:app.name})
+    : h("span.game-logo", {text:app.mark, style:{background:app.tone}})
+  intro = h("div.brand-splash.app-intro", { role:"status", "aria-label":"Abriendo " + app.name,
+    dataset:{id} }, mark, h("div.brand-progress"))
+  intro.style.setProperty("--accent-load",app.tone)
+  ctx.container.parentElement.append(intro)
+  introTimer = setTimeout(cancelIntro, 6500)
+}
+
+export function launchApp(id) {
+  introFor(id)
+  ctx.send({action:"open",app:id})
+}
 
 export function renderActivity(activity) {
   const host = ctx.container
   if (!activity) {
+    cancelIntro()
     view?.destroy?.()
     view = null
     host.hidden = true
@@ -141,6 +168,13 @@ export function renderActivity(activity) {
 
   host.hidden = false
   const key = activity.kind === "game" ? `game:${activity.game}` : activity.kind
+  const id = activity.kind === "game" ? activity.game : activity.kind
+  if ((!view || view.key !== key) && intro?.dataset.id !== id) introFor(id)
+  if (intro?.dataset.id === id && !intro.dataset.ready) {
+    intro.dataset.ready = "true"
+    clearTimeout(introTimer)
+    introTimer = setTimeout(cancelIntro, matchMedia("(prefers-reduced-motion:reduce)").matches ? 200 : 720)
+  }
   if (!view || view.key !== key) {
     view?.destroy?.()
     view = buildView(activity)
@@ -273,6 +307,7 @@ function youtubeView() {
             },
             onError: (event) => {
               loader.finish()
+              cancelIntro()
               // 101/150: the uploader forbade playing outside youtube.com.
               // Common with music videos; the fix is picking another upload.
               const code = Number(event?.data)
@@ -290,6 +325,7 @@ function youtubeView() {
       }
     } catch {
       loader.finish()
+      cancelIntro()
       failed = true
       say("No se pudo cargar el reproductor de YouTube. Comprueba la conexión y vuelve a abrir la app.")
     }

@@ -14,7 +14,7 @@ import { api, normalizeCode, prettyHost, setRoomToken, toUrl } from "./core/api.
 import { mergeHistory, readRecent, recent, saveRecent, setClock } from "./core/history.js"
 import { connectParty } from "./core/party.js"
 import { colourFor, initialsFor, set, state } from "./core/store.js"
-import { initApps, openAppsGallery, renderActivity, setAppVolume, showCue } from "./apps.js"
+import { initApps, launchApp, cancelIntro, openAppsGallery, renderActivity, setAppVolume, showCue } from "./apps.js"
 
 /* --------------------------------------------------------------------------
    Where films live. The DRM ones are flagged honestly further down.
@@ -146,6 +146,82 @@ function toast({ title, text, glyph = "info", color = "var(--accent)", duration 
   return dismiss
 }
 
+function navPulse() {
+  if (state.navVibration !== false) navigator.vibrate?.(14)
+}
+
+function enableDrawer(card, close) {
+  const handle = h("button.drawer-handle", {
+    type:"button", "aria-label":"Ajustar altura del panel", "aria-expanded":"true",
+  })
+  const header = h("div.drawer-head", null, handle)
+  const body = h("div.drawer-body")
+  if (card.firstElementChild?.matches(".sheet__title")) header.append(card.firstElementChild)
+  body.append(...card.childNodes)
+  card.append(header, body)
+  card.classList.add("drawer")
+  let drag, half = false, suppressClick = false
+
+  function settle(reduced) {
+    half = reduced
+    card.removeAttribute("data-dragging")
+    card.style.removeProperty("max-height")
+    card.style.removeProperty("translate")
+    card.dataset.half = String(half)
+    handle.setAttribute("aria-expanded", String(!half))
+  }
+
+  header.onpointerdown = e => {
+    if (!e.isPrimary || e.button !== 0 || !matchMedia("(max-width:900px)").matches) return
+    suppressClick = false
+    drag = { id:e.pointerId, start:e.clientY, height:card.offsetHeight, last:e.clientY, time:e.timeStamp, speed:0 }
+    e.target.setPointerCapture(e.pointerId)
+  }
+  header.onpointermove = e => {
+    if (drag?.id !== e.pointerId) return
+    const delta = e.clientY - drag.start
+    if (!suppressClick && Math.abs(delta) < 4) return
+    suppressClick = true
+    card.dataset.dragging = "true"
+    const remaining = drag.height - delta
+    card.style.maxHeight = Math.min(innerHeight * .9, Math.max(96, remaining)) + "px"
+    card.style.translate = "0 " + Math.max(0, 96 - remaining) + "px"
+    if (e.timeStamp > drag.time) drag.speed = (e.clientY - drag.last) / (e.timeStamp - drag.time)
+    drag.last = e.clientY
+    drag.time = e.timeStamp
+  }
+  header.onpointerup = e => {
+    if (drag?.id !== e.pointerId) return
+    const { start, height, speed, time } = drag
+    drag = null
+    if (!suppressClick) return
+    const distance = e.clientY - start
+    const flick = e.timeStamp - time < 90 && Math.abs(distance) > 42
+    if (height - distance < Math.min(165,height*.43) || (flick && speed > 1.1 && distance > 0)) {
+      card.removeAttribute("data-dragging")
+      card.style.translate = "0 110%"
+      card.inert = true
+      setTimeout(close, matchMedia("(prefers-reduced-motion:reduce)").matches ? 0 : 200)
+    } else {
+      settle(distance > 0 ? half || distance > height*.21 : half && distance > -40)
+    }
+  }
+  header.onpointercancel = header.onlostpointercapture = e => {
+    if (drag?.id === e.pointerId) { drag = null; settle(half) }
+  }
+  handle.onclick = e => {
+    if (!suppressClick || e.detail === 0) settle(!half)
+    suppressClick = false
+  }
+  handle.onkeydown = e => {
+    if (e.key === "Escape") close()
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault()
+      settle(e.key === "ArrowDown")
+    }
+  }
+}
+
 /** Modal sheet. `build(close)` returns the card's children. */
 function sheet(build, { dismissable = true } = {}) {
   const backdrop = h("div.sheet")
@@ -158,6 +234,7 @@ function sheet(build, { dismissable = true } = {}) {
     })
   }
   fill(card, build(close))
+  if (dismissable) enableDrawer(card, close)
   els.sheets.append(backdrop)
   return close
 }
@@ -338,6 +415,7 @@ function hideSplash() {
 }
 
 function showSplash(service) {
+  cancelIntro()
   hideSplash()
   if (!service) return
   pendingService = service
@@ -391,7 +469,7 @@ function openNetflix() {
       onClick: () => { close(); enterSolo(); start("https://www.netflix.com") } }),
     !room.hb && h("button.btn", { text: "Sincronizar por separado", onClick: () => {
       close()
-      room.socket.app({ action: "open", app: "netflix" })
+      launchApp("netflix")
     } }),
     h("button.btn", { text: "Cancelar", dataset: { tone: "quiet" }, onClick: close }),
   ])
@@ -442,7 +520,7 @@ function showIdle(note) {
   const owner = room.viewers.find(v => v.id === room.ownerId)?.name
   const connected = room.status === "connected"
   const host = canModerate() && connected
-  const launch = (app) => room.socket.app({ action: "open", app })
+  const launch = launchApp
   showOverlay([
     h("div.cinema",
       null,
@@ -1130,6 +1208,7 @@ function renderPanel() {
         html: icon(({ chat:"message", people:"users", apps:"apps", settings:"gear" })[item.id], {size:21}) + "<span>" + item.label + "</span>",
         dataset: { active: String(item.id === room.tab), tab:item.id },
         onClick: () => {
+          navPulse()
           if (item.id === "settings") return openSettings()
           if (item.id === "apps") {
             if (!canModerate()) return toast({ title: "El anfitrión elige la app" })
@@ -1795,6 +1874,11 @@ async function openSettings() {
             set({ chatOpacity:Number(e.target.value)/100 })
             els.app.style.setProperty("--chat-alpha",String(state.chatOpacity))
           } })),
+      typeof navigator.vibrate === "function" && h("label.sheet__toggle", null, "Vibrar al tocar la barra inferior",
+        h("input", { type:"checkbox", checked:state.navVibration !== false, onChange:e => {
+          set({ navVibration:e.target.checked })
+          navPulse()
+        } })),
       h("label.sheet__toggle", null, "Mostrar avisos de la sala",
         h("input", { type: "checkbox", checked: !state.hideEvents, onChange: e => {
           set({ hideEvents: !e.target.checked })
@@ -2188,6 +2272,7 @@ function handleRoomEvent(event) {
       break
 
     case "app-denied":
+      cancelIntro()
       toast({ title: "La sala dice que no", text: event.reason, glyph: "info" })
       break
 

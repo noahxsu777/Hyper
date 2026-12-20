@@ -277,3 +277,45 @@ img.service__dot,img.app-tile__mark,.app img.source-mark,.app[data-media=youtube
     width:min(100cqw,133.33333cqh); height:min(100cqh,75cqw);
   }
 }
+
+.drawer-head,.drawer-body {display:contents}
+.drawer-handle {display:none}
+@media(max-width:900px) {
+  .sheet {overflow:hidden;overscroll-behavior:contain}
+  .sheet__card.drawer {
+    padding:0;gap:0;overflow:hidden;transition:max-height .22s ease-out,translate .19s ease-out;
+  }
+  .sheet__card.drawer:before {content:none}
+  .drawer[data-half=true] {max-height:46dvh}
+  .drawer[data-dragging=true] {transition:none;animation:none}
+  .drawer-head {
+    display:block;padding:0 20px 12px;touch-action:none;user-select:none;cursor:grab;
+  }
+  .drawer-handle {
+    display:grid;place-items:center;width:100%;height:36px;cursor:grab;touch-action:none;
+  }
+  .drawer-handle:before {content:"";width:42px;height:5px;border-radius:8px;background:#ffffff55}
+  .drawer-handle:focus-visible:before,.drawer[data-dragging=true] .drawer-handle:before {background:#baa6ff}
+  .drawer-body {
+    display:flex;flex-direction:column;gap:12px;flex:0 1 auto;min-height:0;
+    overflow-y:auto;overscroll-behavior:contain;scroll-padding:12px;
+    padding:0 20px max(24px,env(safe-area-inset-bottom));
+  }
+  .drawer-body>* {flex-shrink:0}
+  .drawer-body .apps__grid {max-height:none;overflow:visible}
+  .segmented button:active {background:#a48bff26}
+}
+.app-intro {pointer-events:none;z-index:7}
+.game-logo {display:grid;place-items:center;width:68px;height:68px;border-radius:18px;font-size:38px}
+@media(prefers-reduced-motion:no-preference) {
+  .brand-splash:not([hidden]) :is(img,.game-logo) {
+    animation:brand-arrive .38s cubic-bezier(.2,.75,.25,1) both,brand-breathe 1.4s .38s ease-in-out infinite alternate;
+  }
+  .app-intro[data-ready=true] {animation:brand-away .16s .55s both}
+}
+@keyframes brand-arrive {from{opacity:.15;transform:scale(.69)}to{opacity:1;transform:scale(1)}}
+@keyframes brand-breathe {to{transform:scale(1.09)}}
+@keyframes brand-away {to{opacity:0}}
+@media(prefers-reduced-motion:reduce) {
+  .sheet,.sheet__card.drawer {transition:none;animation:none}
+}
