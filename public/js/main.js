@@ -1,3 +1,4 @@
+import { loadPlayer, preparePlayer, sessionOptions, createResizer, streamSize } from "./core/playback.js"
 /**
  * ZyraxPlay.
  *
@@ -1134,49 +1135,89 @@ function renderPanelBody() {
         else room.socket.earlier(room.messages[0]?.id)
       },
     }),
-    ...visible.slice(-shown).map((message) => {
-      if (message.kind === "system") {
-        return h("div.msg.msg--system", null, h("div.msg__text", { text: message.text }))
-      }
-      const mine = message.viewerId && message.viewerId === room.you?.id
-      return h(
-        "div.msg",
-        { class: mine ? "msg--mine" : "" },
-        h("span.msg__avatar", {
-          text: initialsFor(message.name),
-          style: { background: colourFor((message.viewerId ?? "") + message.name) },
-        }),
-        h(
-          "div.msg__body",
-          null,
-          h(
-            "div.msg__head",
-            null,
-            h("span.msg__name", { text: mine ? "Tú" : message.name, style: { color: mine ? "#bc9cff" : colourFor(message.viewerId || message.name) } }),
-            h("span.msg__time", {
-              text: new Date(message.at).toLocaleTimeString("es-ES", {
-                hour: "2-digit",
-                minute: "2-digit",
-              }),
-            }),
-          ),
-          message.kind === "sticker"
-            ? h("div.msg__sticker", { text: message.char })
-            : message.kind === "gif"
-              ? h("img.msg__gif", {
-                  src: message.url,
-                  alt: "GIF",
-                  loading: "lazy",
-                  width: message.width,
-                  height: message.height,
-                })
-              : h("div.msg__text", { text: message.text }),
-        ),
-      )
-    }),
+    ...visible.slice(-shown).map(messageNode),
   )
 
   if (nearBottom) panelBody.scrollTop = panelBody.scrollHeight
+}
+
+const chatNodes = new WeakMap()
+const chatTime = new Intl.DateTimeFormat("es-ES", {hour:"2-digit", minute:"2-digit"})
+function messageNode(message) {
+  const cached = chatNodes.get(message)
+  if (cached && cached.you === room.you?.id) return cached.node
+  const node = buildMessage(message)
+  chatNodes.set(message, { node, you:room.you?.id })
+  return node
+}
+
+let chatFrame = 0
+function scheduleChat() {
+  if (chatFrame) return
+  chatFrame = requestAnimationFrame(() => {
+    chatFrame = 0
+    if (room.tab !== "chat" || els.app.hidden) return
+    const messages = state.hideEvents ? room.messages.filter(m => m.kind !== "system") : room.messages
+    const list = messages.slice(-shown)
+    const last = panelBody.lastElementChild
+    const index = list.findIndex(m => chatNodes.get(m)?.node === last)
+    if (!last || index < 0 || (messages.length > shown && !panelBody.querySelector(".resume"))) {
+      renderPanelBody()
+      return
+    }
+    const nearBottom = panelBody.scrollHeight - panelBody.scrollTop - panelBody.clientHeight < 80
+    const first = panelBody.querySelector(".msg")
+    if (first !== chatNodes.get(list[0])?.node && !nearBottom) {
+      shown += list.length - index - 1
+    } else if (first) {
+      let stale = first
+      while (stale && stale !== chatNodes.get(list[0])?.node) {
+        const next = stale.nextElementSibling
+        stale.remove()
+        stale = next
+      }
+    }
+    panelBody.append(...list.slice(index+1).map(messageNode))
+    if (nearBottom) panelBody.scrollTop = panelBody.scrollHeight
+  })
+}
+
+function buildMessage(message) {
+  if (message.kind === "system") {
+    return h("div.msg.msg--system", null, h("div.msg__text", { text: message.text }))
+  }
+  const mine = message.viewerId && message.viewerId === room.you?.id
+  return h(
+    "div.msg",
+    { class: mine ? "msg--mine" : "" },
+    h("span.msg__avatar", {
+      text: initialsFor(message.name),
+      style: { background: colourFor((message.viewerId ?? "") + message.name) },
+    }),
+    h(
+      "div.msg__body",
+      null,
+      h(
+        "div.msg__head",
+        null,
+        h("span.msg__name", { text: mine ? "Tú" : message.name, style: { color: mine ? "#bc9cff" : colourFor(message.viewerId || message.name) } }),
+        h("span.msg__time", {
+          text: chatTime.format(message.at),
+        }),
+      ),
+      message.kind === "sticker"
+        ? h("div.msg__sticker", { text: message.char })
+        : message.kind === "gif"
+          ? h("img.msg__gif", {
+              src: message.url,
+              alt: "GIF",
+              loading: "lazy",
+              width: message.width,
+              height: message.height,
+            })
+          : h("div.msg__text", { text: message.text }),
+    ),
+  )
 }
 
 /** A dead end: kicked, refused, or a room that no longer exists. */
@@ -1271,12 +1312,12 @@ async function start(startUrl) {
 
   try {
     const [{ default: Hyperbeam }, session] = await Promise.all([
-      import("/vendor/hyperbeam.js"),
-      withRoomPermission(() => api.startSession(room.code, { startUrl })),
+      loadPlayer(),
+      withRoomPermission(() => api.startSession(room.code, { startUrl, ...sessionOptions(state.playback) })),
     ])
     if (version !== streamVersion || room.status === "closed") return
     await attach(Hyperbeam, session)
-    if (room.hb && startUrl) navigate(startUrl)
+    if (room.hb && startUrl && session.reused) navigate(startUrl)
   } catch (error) {
     console.error("[party] no se pudo abrir el navegador", error)
     room.starting = false
@@ -1294,7 +1335,7 @@ async function join(session) {
   try {
     streamUrl = session.embedUrl
     const version = streamVersion
-    const { default: Hyperbeam } = await import("/vendor/hyperbeam.js")
+    const { default: Hyperbeam } = await loadPlayer()
     if (version !== streamVersion) return
     await attach(Hyperbeam, session)
   } catch (error) {
@@ -1311,6 +1352,8 @@ function detachStream() {
   streamVersion++
   clearTimeout(stallTimer)
   streamUrl = null
+  clearTimeout(resizeTimer)
+  clearTimeout(bufferTimer)
   const old = room.hb
   room.hb = null
   room.starting = false
@@ -1378,7 +1421,7 @@ async function reattach() {
       renderActivityView()
       return
     }
-    const { default: Hyperbeam } = await import("/vendor/hyperbeam.js")
+    const { default: Hyperbeam } = await loadPlayer()
     if (version + 1 !== streamVersion || room.starting) return
     await attach(Hyperbeam, session)
   } catch (error) {
@@ -1397,6 +1440,8 @@ async function attach(Hyperbeam, session) {
   streamUrl = session.embedUrl
   room.starting = true
   const hb = await Hyperbeam(els.mount, session.embedUrl, {
+    playoutDelay: state.playback !== "instant",
+    disableInput: !canModerate(),
     volume: state.muted ? 0 : state.volume,
     // We forward keys ourselves so typing in the chat never leaks into the film.
     delegateKeyboard: true,
@@ -1471,6 +1516,7 @@ async function attach(Hyperbeam, session) {
     return
   }
   room.hb = hb
+  resizeStream = createResizer()
   // A guest watches: their clicks and keys never reach the shared browser.
   room.hb.disableInput = !canModerate()
   room.connection = "playing"
@@ -1506,28 +1552,34 @@ function watchTabs() {
     .catch(() => {})
 }
 
-/** Match the stream to the box so the picture is sharp and nothing is letterboxed. */
-async function fitToScreen() {
-  if (!room.hb) return
-  const rect = els.screen.getBoundingClientRect()
-  if (!rect.width || !rect.height || !canModerate()) return
-  const ratio = clamp(window.devicePixelRatio || 1, 1, 2)
-  let width = Math.round(rect.width * ratio)
-  let height = Math.round(rect.height * ratio)
-
-  const maxArea = room.hb.maxArea || width * height
-  const area = width * height
-  if (area > maxArea) {
-    const shrink = Math.sqrt(maxArea / area)
-    width = Math.floor(width * shrink)
-    height = Math.floor(height * shrink)
-  }
-  try {
-    await room.hb.resize(width, height)
-  } catch (error) {
-    console.warn("[party] resize rechazado", error)
-  }
+let resizeTimer, bufferTimer, resizeStream
+function fitToScreen() {
+  clearTimeout(resizeTimer)
+  resizeTimer = setTimeout(async () => {
+    const hb = room.hb
+    if (!hb || !isOwner() || document.hidden || els.app.dataset.keyboard === "true") return
+    const {width, height} = els.screen.getBoundingClientRect()
+    const size = streamSize(width, height, devicePixelRatio, hb.maxArea, sessionOptions(state.playback).economy)
+    if (!size) return
+    try { await resizeStream(hb, size) }
+    catch (error) { console.warn("[party] resize rechazado", error) }
+  }, 210)
 }
+
+function updateBuffer(interacting = false) {
+  clearTimeout(bufferTimer)
+  const hb = room.hb
+  if (!hb) return
+  const auto = !["instant", "smooth", "save"].includes(state.playback)
+  const buffered = state.playback !== "instant" && !(auto && interacting && canModerate())
+  if (hb.playoutDelay !== buffered) hb.playoutDelay = buffered
+  if (auto && interacting) bufferTimer = setTimeout(() => updateBuffer(), 1600)
+}
+for (const type of ["pointerdown","wheel","touchstart"]) {
+  els.mount.addEventListener(type, () => updateBuffer(true), {capture:true, passive:true})
+}
+navigator.connection?.addEventListener?.("change", fitToScreen)
+if (window.ResizeObserver) new ResizeObserver(fitToScreen).observe(els.screen)
 
 function navigate(input) {
   const url = toUrl(input)
@@ -1581,7 +1633,7 @@ async function openSettings() {
     const rows = [
       ["Navegador compartido", session ? "En marcha" : "Detenido"],
       ["Clave de API", config?.configured ? (config.testKey ? "De prueba" : "Activa") : "Sin configurar"],
-      ["Resolución", config?.width ? `${config.width}×${config.height}` : "—"],
+      ["Resolución", room.hb?.width ? `${room.hb.width}×${room.hb.height}` : "Automática"],
       [
         "User agent",
         agent
@@ -1597,6 +1649,14 @@ async function openSettings() {
 
     return [
       h("div.sheet__title", { text: "Ajustes de la sala" }),
+      h("label.sheet__toggle.playback-choice", null, "Reproducción",
+        h("select", { "aria-label":"Reproducción", onChange:e => {
+          set({ playback:e.target.value })
+          updateBuffer()
+          fitToScreen()
+        } }, ...[["auto","Automática"],["smooth","Video fluido"],["instant","Baja latencia"],["save","Ahorrar datos"]].map(([value,text]) =>
+          h("option",{value,text,selected:(state.playback || "auto") === value})))),
+      h("div.sheet__text", { text: "El modo automático prioriza la fluidez al mirar y la respuesta al tocar. Los cambios de FPS se aplican al abrir un nuevo navegador." }),
       h("div.sheet__text", { text: room.modern ? "Historial de la sala · 12 horas" : "Historial en este dispositivo · hasta 12 horas" }),
       h("label.sheet__toggle.opacity-range", null, "Fondo del chat flotante",
         h("input", { type:"range", min:"10", max:"95", value:Math.round(100*(state.chatOpacity ?? 0.54)),
@@ -1752,6 +1812,7 @@ for (const type of ["keydown", "keyup"]) {
       if ([" ", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {
         event.preventDefault()
       }
+      if (type === "keydown") updateBuffer(true)
       room.hb.sendEvent({ type, key: event.key })
     },
     { capture: true },
@@ -1920,7 +1981,7 @@ function handleRoomEvent(event) {
       renderControls()
       renderPanel()
       // Someone opened the browser — or an app — before we arrived: join it.
-      if (room.hb) room.hb.disableInput = !canModerate()
+      if (room.hb) { room.hb.disableInput = !canModerate(); fitToScreen() }
       syncScreen(event.session)
       break
 
@@ -1940,7 +2001,7 @@ function handleRoomEvent(event) {
       room.token = event.token
       room.role = event.role
       room.ownerId = event.ownerId ?? room.ownerId
-      if (room.hb) room.hb.disableInput = !canModerate()
+      if (room.hb) { room.hb.disableInput = !canModerate(); fitToScreen() }
       renderTopbar()
       renderControls()
       renderPanel()
@@ -1952,7 +2013,7 @@ function handleRoomEvent(event) {
       room.ownerId = event.ownerId ?? null
       room.locked = Boolean(event.locked)
       room.role = room.viewers.find((viewer) => viewer.id === room.you?.id)?.role ?? room.role
-      if (room.hb) room.hb.disableInput = !canModerate()
+      if (room.hb) { room.hb.disableInput = !canModerate(); fitToScreen() }
       renderTopbar()
       renderControls()
       renderPanel()
@@ -1974,7 +2035,7 @@ function handleRoomEvent(event) {
     case "chat":
       room.messages.push(event.message)
       if (!room.modern) saveRecent(room.code, recent(room.messages))
-      if (room.tab === "chat") renderPanelBody()
+      if (room.tab === "chat") scheduleChat()
       else if (event.message.kind !== "system") {
         unread++
         els.panel.querySelector(".segmented button span").textContent = `Chat · ${unread}`
@@ -2323,11 +2384,16 @@ function enterRoom(code) {
 }
 
 async function boot() {
-  room.config = await api.config().catch((error) => ({
+  const configuration = api.config().catch((error) => ({
     configured: false,
     error: `No se pudo hablar con el servidor: ${error.message}`,
   }))
 
+  configuration.then(config => {
+    room.config = config
+    if (config.configured && !navigator.connection?.saveData) preparePlayer()
+    if (!els.app.hidden && !room.hb && !room.starting && !room.activity) showIdle()
+  })
   // /ABC123 walks straight into that room; anything else is the lobby.
   const fromUrl = normalizeCode(location.pathname.slice(1))
   if (fromUrl.length === 6 && state.name) {

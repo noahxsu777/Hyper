@@ -100,7 +100,7 @@ app.get("/api/config", (_req, res) => {
     timeoutsApplied: hyperbeam?.timeoutsApplied ?? null,
     rooms: hub.size,
     maxRooms: MAX_ROOMS,
-    giphy: giphy.configured,
+    giphy: giphy.configured || Boolean(process.env.FLY_APP_NAME),
   })
 })
 
@@ -110,6 +110,14 @@ app.get("/api/gifs", async (req, res, next) => {
   const query = String(req.query.q ?? "").trim().slice(0, 80)
   const offset = Math.min(500, Math.max(0, Number(req.query.offset) || 0))
   try {
+    if (!giphy.configured && process.env.FLY_APP_NAME) {
+      const url = new URL("https://hyper-umber-sigma.vercel.app/api/gifs")
+      url.searchParams.set("q", query)
+      url.searchParams.set("offset", offset)
+      const result = await fetch(url, { signal: AbortSignal.timeout(6500) })
+      if (!result.ok) return res.status(result.status).json({ error: "GIPHY no disponible" })
+      return res.json({ gifs: (await result.json()).gifs })
+    }
     const gifs = query ? await giphy.search(query, offset) : await giphy.trending(offset)
     res.json({ gifs })
   } catch (err) {
@@ -209,12 +217,16 @@ app.post("/api/rooms/:code/session", async (req, res, next) => {
   const { room } = auth
 
   try {
-    if (room.session && !req.body?.fresh) return res.json(room.publicSession())
+    if (room.session && !req.body?.fresh) return res.json({ ...room.publicSession(), reused:true })
     if (room.session && req.body?.fresh) await terminate(room)
 
     if (!room.inflight) {
       room.inflight = hyperbeam
-        .createSession({ startUrl: req.body?.startUrl })
+        .createSession({
+          startUrl: req.body?.startUrl,
+          region: req.body?.region,
+          economy: req.body?.economy === true,
+        })
         .then((session) => {
           room.setSession({ ...session, created_at: Date.now() })
           return room.publicSession()

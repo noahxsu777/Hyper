@@ -30,7 +30,7 @@ export function isGiphyUrl(value) {
 /** Keep the smallest rendition that still looks right in a chat column. */
 function trim(gif) {
   const image = gif.images?.fixed_width ?? gif.images?.downsized ?? gif.images?.original
-  if (!image?.url) return null
+  if (!isGiphyUrl(image?.url)) return null
   return {
     id: gif.id,
     url: image.url,
@@ -63,9 +63,9 @@ export class GiphyClient {
 
     let res
     try {
-      res = await fetch(`${API}${path}?${query}`)
-    } catch (cause) {
-      throw new GiphyError(`No se pudo hablar con GIPHY: ${cause.message}`)
+      res = await fetch(`${API}${path}?${query}`, { signal: AbortSignal.timeout(6000) })
+    } catch {
+      throw new GiphyError("No se pudo hablar con GIPHY.")
     }
     if (!res.ok) throw new GiphyError(`GIPHY respondió ${res.status}`, res.status)
 

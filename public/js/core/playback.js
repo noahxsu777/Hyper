@@ -1,0 +1,59 @@
+// Warm the client and discover the host's closest region. Neither creates a VM.
+let sdk, region, probing
+export function loadPlayer() {
+  sdk ??= import("/vendor/hyperbeam.js").catch(error => {
+    sdk = null
+    throw error
+  })
+  return sdk
+}
+
+export function preparePlayer() {
+  loadPlayer().then(client => {
+    if (region || probing || !client.getRegionInfo) return
+    probing = client.getRegionInfo().then(info => {
+      if (["NA", "EU", "AS"].includes(info.region)) region = info.region
+    }).catch(() => {}).finally(() => { probing = null })
+  }).catch(() => {})
+}
+
+export function economical(connection, mode) {
+  if (mode === "save") return true
+  if (mode === "smooth") return false
+  return Boolean(connection?.saveData || ["slow-2g","2g","3g"].includes(connection?.effectiveType)
+    || (connection?.downlink > 0 && connection.downlink < 3))
+}
+
+export function sessionOptions(mode) {
+  return { region, economy: economical(navigator.connection, mode) }
+}
+
+// Quantise to even dimensions and enforce both the SDK edge and area limits.
+export function streamSize(width, height, pixelRatio, maxArea, economy) {
+  if (!(width > 0 && height > 0)) return null
+  const budget = Math.min(maxArea || Infinity, economy ? 960 * 540 : 1280 * 720)
+  const scale = Math.min(Math.max(1, Math.min(2, pixelRatio || 1)),
+    Math.sqrt(budget / (width * height)), 3840 / Math.max(width, height))
+  const even = n => Math.max(256, Math.floor(n / 2) * 2)
+  const w = even(width * scale), h = even(height * scale)
+  if (w * h > budget) return null
+  return [w,h]
+}
+
+export function createResizer() {
+  let busy = false, pending, last
+  return async function resize(hb, size) {
+    pending = size
+    if (busy) return
+    busy = true
+    try {
+      while (pending) {
+        const [w,h] = pending
+        pending = null
+        const [oldWidth, oldHeight] = last || [hb.width, hb.height]
+        if (Math.abs(w-oldWidth) < 16 && Math.abs(h-oldHeight) < 16) continue
+        if (await hb.resize(w,h) !== false) last = [w,h]
+      }
+    } finally { busy = false }
+  }
+}

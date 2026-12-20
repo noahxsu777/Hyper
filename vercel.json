@@ -1,7 +1,28 @@
 {
   "rewrites": [
-    { "source": "/api/:path*", "destination": "https://hyper-gt9mvq.fly.dev/api/:path*" },
-    { "source": "/vendor/hyperbeam.js", "destination": "https://hyper-gt9mvq.fly.dev/vendor/hyperbeam.js" },
-    { "source": "/:code([a-zA-Z0-9]{6})", "destination": "/index.html" }
+    {
+      "source": "/api/rooms",
+      "destination": "https://hyper-gt9mvq.fly.dev/api/rooms"
+    },
+    {
+      "source": "/api/rooms/:path*",
+      "destination": "https://hyper-gt9mvq.fly.dev/api/rooms/:path*"
+    },
+    {
+      "source": "/api/config",
+      "destination": "https://hyper-gt9mvq.fly.dev/api/config"
+    },
+    {
+      "source": "/api/youtube",
+      "destination": "https://hyper-gt9mvq.fly.dev/api/youtube"
+    },
+    {
+      "source": "/vendor/hyperbeam.js",
+      "destination": "https://hyper-gt9mvq.fly.dev/vendor/hyperbeam.js"
+    },
+    {
+      "source": "/:code([a-zA-Z0-9]{6})",
+      "destination": "/index.html"
+    }
   ]
 }

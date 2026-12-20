@@ -225,3 +225,8 @@ button:active:not(:disabled) { transform:scale(.97) }
 @media(max-width:900px){
  .app[data-fullscreen=false][data-live=true]:not([data-media=twitch]):not([data-media=youtube]):has(.appview:not([hidden])) .screen {height:min(48dvh,460px)}
 }
+.playback-choice select { min-width:0; max-width:56%; font-size:15px; color:#c6b6ff; font-weight:600 }
+.playback-choice option { background:#17171e; color:white }
+.app[data-live=true] .float-menu,.app[data-live=true] .controls,.app[data-live=true] .composer {backdrop-filter:none;-webkit-backdrop-filter:none}
+.app[data-fullscreen=true] .float-menu {background:#090912c2}
+.app[data-fullscreen=true] .composer textarea {background:#08081036}

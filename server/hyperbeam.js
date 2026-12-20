@@ -51,7 +51,7 @@ export class HyperbeamError extends Error {
  * would hide a real outage behind a confusing fallback.
  */
 const isRejection = (err) =>
-  err instanceof HyperbeamError && err.status >= 400 && err.status < 500
+  err instanceof HyperbeamError && [400, 422].includes(err.status)
 
 export class HyperbeamClient {
   constructor(config = {}) {
@@ -76,6 +76,8 @@ export class HyperbeamClient {
 
     // Lo que la API acabó aceptando. Null hasta que se abre la primera sesión:
     // no lo sabemos antes, y decir que sí sin haberlo pedido sería mentir.
+    this.preferredAttempt = 0
+    this.preferredAgent = undefined
     this.activeUserAgent = null
     this.timeoutsApplied = null
     this.activeOfflineTimeout = null
@@ -128,11 +130,14 @@ export class HyperbeamClient {
    * Start a virtual computer.
    * Resolves to `{ session_id, embed_url, admin_token }`.
    */
-  async createSession({ startUrl, width, height } = {}) {
+  async createSession({ startUrl, width, height, region, economy = false } = {}) {
     const base = {
       start_url: startUrl || this.startUrl,
-      width: width || this.width,
-      height: height || this.height,
+      width: width || (economy ? Math.min(960, this.width) : this.width),
+      height: height || (economy ? Math.min(540, this.height) : this.height),
+      fps: economy ? 30 : 60,
+      quality: { mode: "smooth" },
+      ...(["NA", "EU", "AS"].includes(region) ? { region } : {}),
     }
 
     const block = (offline) => ({
@@ -161,9 +166,13 @@ export class HyperbeamClient {
     attempts.push({ body: base, applied: false, offline: null })
 
     let lastError = null
-    for (const attempt of attempts) {
+    const order = [...new Set([this.preferredAttempt, ...attempts.keys()])]
+    for (const index of order) {
+      const attempt = attempts[index]
       try {
         const session = await this.#createWithUserAgent(attempt.body)
+        this.preferredAttempt = index
+        this.preferredAgent = this.activeUserAgent
         this.timeoutsApplied = attempt.applied
         this.activeOfflineTimeout = attempt.offline
         if (!attempt.applied) {
@@ -188,14 +197,13 @@ export class HyperbeamClient {
    * rejected user agent should cost a layout, never the film.
    */
   async #createWithUserAgent(body) {
-    if (!this.userAgent) {
+    if (!this.userAgent || this.preferredAgent === null) {
       const session = await this.#request("/vm", { method: "POST", body })
       this.activeUserAgent = null
       return session
     }
 
-    const attempts = [this.userAgent]
-    if (this.userAgent !== "chrome_android") attempts.push("chrome_android")
+    const attempts = new Set([this.preferredAgent, this.userAgent, "chrome_android"].filter(Boolean))
 
     for (const agent of attempts) {
       try {
